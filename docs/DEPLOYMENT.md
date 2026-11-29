@@ -23,11 +23,19 @@ Local 2–4 player matches can be selected in the same F4 panel. P3 uses Z/C to 
 ## Publish with GitHub Pages and Render
 
 1. Push this project to GitHub and select **GitHub Actions** under **Settings → Pages → Build and deployment**.
-2. Create a Render Blueprint from the repository using `render.yaml`. It allows `https://altxria.github.io`, the site **origin** without `/StickShift/`. For multiple approved origins, separate them with commas in `ALLOWED_ORIGINS`. The server also accepts native clients that do not send a browser Origin. Keep the service on a single instance: rooms are kept in memory, not shared or persisted. Deploy the server update as well as the Pages build to enable the public directory.
-3. Wait for Render to expose `https://YOUR-SERVICE.onrender.com/healthz`. Set the GitHub repository **Actions variable** `STICKSHIFT_SERVER_URL` to `wss://YOUR-SERVICE.onrender.com` and run **Publish StickShift** in Actions (or push to `main`). The build embeds this setting. If it is unset, Pages still builds and the menu reports that online play is unavailable; there is no URL prompt.
+2. Create a [Render Blueprint](https://render.com/deploy?repo=https://github.com/altxria/StickShift) using `render.yaml`, or use the Cloudflare option below. The Blueprint allows `https://altxria.github.io`, the site **origin** without `/StickShift/`. Keep the service on a single instance: room state is in memory, not shared or persisted. Deploy the server and browser build from the same revision when updating gameplay.
+3. Check that the service's `/healthz` returns `StickShift online`. The Pages workflow already defaults to `wss://stickshift-server.onrender.com`. If Render assigns a different hostname or you use Cloudflare, set the repository **Actions variable** `STICKSHIFT_SERVER_URL` to that service's `wss://` address. Run **Publish StickShift** (or push to `main`). The address is embedded at build time, not entered by players. If the service is unreachable, the game still supports local play.
 4. Open the Pages URL in independent browsers and follow the test above. An HTTPS page requires **WSS**. Render terminates TLS for this configuration; don't expose an unencrypted production socket. For LAN use, bind `HOST=0.0.0.0` on the server and use its LAN IP, subject to local firewall rules. `127.0.0.1` never refers to another person's computer.
 
 The build tool puts the static output in `build/pages/`, supports GitHub project subpaths, and fetches the pinned Pygbag runtime template from its CDN. The browser needs internet access to fetch the Pygbag runtime on first load. Free hosting may sleep or cold-start; if the first connection times out, visit `/healthz` and retry. Rebuild after changing bundled configuration or art. Never put credentials in the browser build.
+
+## Use Cloudflare Tunnel for the room server
+
+Cloudflare Pages can host the static game, but it does not run the long-lived Python room server. To keep the GitHub Pages address and use Cloudflare for online play, run the server on an always-on computer or VM and expose it through a [named Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/). A public hostname on a domain managed by your Cloudflare account is needed for a stable URL.
+
+1. On the host, install `requirements-server.txt`, set `HOST=127.0.0.1` and `ALLOWED_ORIGINS=https://altxria.github.io`, and run `python -m multiplayer.server`. Keep it running as a service if the host reboots. The default port is `8765`.
+2. In the Cloudflare dashboard create a tunnel, install its `cloudflared` connector on the same machine, and publish a hostname such as `rooms.example.com`. Select **HTTP** for the private service and point it at `http://127.0.0.1:8765`. Keep the connector token private and never put it in GitHub Pages. Do not put an interactive Cloudflare Access login in front of the public room socket.
+3. Check `https://rooms.example.com/healthz`. Set `STICKSHIFT_SERVER_URL` to `wss://rooms.example.com` and publish the Pages build. Players still visit **https://altxria.github.io/StickShift/**. A temporary `trycloudflare.com` URL isn't suitable for a published build because it changes when the tunnel restarts.
 
 ## Network behavior
 

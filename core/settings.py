@@ -38,6 +38,9 @@ class Settings:
     show_hitboxes: bool = False
     dynamic_camera: bool = True
     particles: bool = True
+    master_volume: int = 85
+    music_volume: int = 65
+    effects_volume: int = 85
 
     @classmethod
     def load(cls, path: Path = SETTINGS_PATH) -> "Settings":
@@ -68,6 +71,11 @@ class Settings:
         show_hitboxes = values.get("show_hitboxes")
         dynamic_camera = values.get("dynamic_camera")
         particles = values.get("particles")
+
+        def volume(key: str) -> int:
+            value = values.get(key)
+            return value if type(value) is int and 0 <= value <= 100 else getattr(defaults, key)
+
         return cls(
             resolution=window_size,
             fullscreen=fullscreen if isinstance(fullscreen, bool) else defaults.fullscreen,
@@ -76,6 +84,8 @@ class Settings:
             show_hitboxes=show_hitboxes if isinstance(show_hitboxes, bool) else defaults.show_hitboxes,
             dynamic_camera=dynamic_camera if isinstance(dynamic_camera, bool) else defaults.dynamic_camera,
             particles=particles if isinstance(particles, bool) else defaults.particles,
+            master_volume=volume("master_volume"), music_volume=volume("music_volume"),
+            effects_volume=volume("effects_volume"),
         )
 
     def save(self, path: Path = SETTINGS_PATH) -> None:

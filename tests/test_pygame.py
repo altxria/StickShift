@@ -12,9 +12,12 @@ from core.config import ASSET_DIR
 from core.game import Game
 from core.settings import Settings
 from core.simulation import FighterPose
+from rendering.audio import Audio
 from rendering.placeholder_sprites import CELL_SIZE, load_placeholders
 from rendering.renderer import fit_view, pose_position
 from rendering.spritesheet import SpriteLoader
+from rendering.stage_art import paint_stage
+from stages.catalog import STAGES
 
 
 def key_event(event_type, key):
@@ -77,6 +80,20 @@ class PygameTests(unittest.TestCase):
         previous = FighterPose(20.0, 40.0, 1, 0)
         self.assertEqual(pose_position(previous, FighterPose(40.0, 60.0, 1, 0), 0.5), (30, 50))
         self.assertEqual(pose_position(previous, FighterPose(40.0, 60.0, 1, 1), 0.5), (40, 60))
+
+    def test_each_stage_draws_different_art(self):
+        pygame.display.set_mode((640, 360))
+        signatures = set()
+        for stage in STAGES.values():
+            art = paint_stage(stage)
+            self.assertEqual(art.get_size(), (1280, 720))
+            signatures.add(tuple(art.get_at((x, y))[:3] for x, y in ((100, 190), (645, 270), (1160, 615))))
+        self.assertEqual(len(signatures), len(STAGES))
+
+    def test_audio_missing_assets_never_opens_the_mixer(self):
+        with patch("pygame.mixer.init") as init:
+            Audio(self.settings_path.parent / "missing-assets").start(Settings())
+        init.assert_not_called()
 
     def test_asset_free_game_loop_delivers_two_inputs_and_saves_fps_setting(self):
         Settings(resolution=(900, 600), render_fps=0).save(self.settings_path)

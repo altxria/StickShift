@@ -7,11 +7,13 @@ from controls.state import Button, InputState
 from gameplay.attacks import Action, AttackAction, Strike
 from gameplay.fighter import Fighter
 from gameplay.hitboxes import Box, sweep_time
+from gameplay.physics import move_body
 from gameplay.projectiles import Projectile
 from stages.base import Stage
 
 DODGE_TICKS = 17
 BREAK_TICKS = 65
+PARRY_WINDOW = 2
 TIMED = {Action.DODGE, Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG}
 
 
@@ -86,6 +88,9 @@ class Combat:
         for index in active:
             fighter = fighters[index]
             state = fighter.combat
+            state.frost_ticks = max(0, state.frost_ticks - 1)
+            state.frost_immunity = max(0, state.frost_immunity - 1)
+            state.parry_cooldown = max(0, state.parry_cooldown - 1)
             state.barrier_cooldown = max(0, state.barrier_cooldown - 1)
             if state.barrier_ticks:
                 state.barrier_ticks -= 1
@@ -140,6 +145,7 @@ class Combat:
         if state.action == Action.READY:
             if shield_held and fighter.grounded:
                 state.enter(Action.SHIELD)
+                state.shield_age = 0 if controls.just_pressed(Button.SHIELD) else PARRY_WINDOW
             elif controls.just_pressed(Button.ATTACK) or controls.just_pressed(Button.SPECIAL):
                 key, facing = _pick_attack(fighter, controls)
                 definition = fighter.character.attacks[key]
@@ -154,6 +160,7 @@ class Combat:
                     fighter.jump_buffer = 0
 
         if state.action == Action.SHIELD:
+            state.shield_age += 1
             state.guard_delay = 24
             state.guard -= 0.42
             fighter.horizontal_speed = 0.0
@@ -165,14 +172,24 @@ class Combat:
             state.guard = min(100.0, state.guard + 0.67)
 
         attack = state.attack
+        gravity_scale = 1.0
         if attack is not None:
             attack.frame += 1
             move = attack.definition
             burst = move.burst
             if burst and attack.frame >= move.startup:
+                if move.phase(attack.frame) == "active":
+                    gravity_scale = burst.gravity_scale
                 if attack.frame == move.startup:
+                    direction = attack.direction if burst.steerable else attack.facing
+                    if burst.blink:
+                        dx, dy = burst.blink
+                        self.effects.append(Effect("blink", fighter.x, fighter.y - 33, index))
+                        warp = move_body(fighter.x, fighter.y, dx * direction, dy, fighter.stats.half_width,
+                                         fighter.stats.body_height, stage.platforms)
+                        fighter.x, fighter.y = warp.x, warp.y
+                        fighter.grounded = warp.support is not None
                     if burst.x is not None:
-                        direction = attack.direction if burst.steerable else attack.facing
                         fighter.horizontal_speed = burst.x * direction
                     if burst.y is not None:
                         fighter.vertical_speed = burst.y
@@ -195,7 +212,7 @@ class Combat:
             fighter.horizontal_speed *= 0.8
 
         was_grounded = fighter.grounded
-        fighter.move(controls, stage, locked=state.action != Action.READY)
+        fighter.move(controls, stage, locked=state.action != Action.READY, gravity_scale=gravity_scale)
         if fighter.grounded:
             state.air_dodge_available = True
             state.recovery_available = True
@@ -206,9 +223,9 @@ class Combat:
 
         attack = state.attack
         if attack and attack.frame == attack.definition.startup:
-            self._activate(index, fighter, attack)
+            self._activate(index, fighter, attack, stage)
 
-    def _activate(self, index: int, fighter: Fighter, attack: AttackAction) -> None:
+    def _activate(self, index: int, fighter: Fighter, attack: AttackAction, stage: Stage) -> None:
         move = attack.definition
         if move.ground_only and not fighter.grounded:
             return
@@ -219,10 +236,17 @@ class Combat:
         if move.projectile:
             spec = move.projectile
             x, y = fighter.x + 24 * attack.facing, fighter.y - 36
-            self.projectiles.append(Projectile(index, x, y, attack.facing, spec, spec.lifetime))
+            edge = None
+            if spec.ground_wave:
+                platform = next((p for p in stage.platforms if p.y == fighter.y and p.x < x < p.right), None)
+                if platform is None:
+                    return
+                y = platform.y - spec.height / 2 - 1
+                edge = platform.right if attack.facing > 0 else platform.x
+            self.projectiles.append(Projectile(index, x, y, attack.facing, spec, spec.lifetime, spec.vertical_speed, edge))
             self.effects.append(Effect("cast", x, y, index))
         if move.effect:
-            y = fighter.y if move.effect in ("eruption", "flame_rise", "geyser") else fighter.y - 33
+            y = fighter.y if move.effect in ("eruption", "flame_rise", "geyser", "quake", "pillar", "ice_spikes") else fighter.y - 33
             self.effects.append(Effect(move.effect, fighter.x, y, index, 1.25))
 
     def _melee_contacts(self, fighters: list[Fighter], active: list[int], frozen: set[int],
@@ -293,10 +317,21 @@ class Combat:
                 attacker = fighters[contact.source].combat
                 attacker.hitlag = max(attacker.hitlag, contact.strike.hitlag if not contact.shielded else 3)
 
+        parries = {index for index, hits in by_target.items() if hits[0].shielded
+                   and fighters[index].combat.shield_age <= PARRY_WINDOW and not fighters[index].combat.parry_cooldown}
         for index, hits in by_target.items():
             target = fighters[index]
             state = target.combat
             if hits[0].shielded:
+                if index in parries:
+                    state.parry_cooldown = 36
+                    state.guard = min(100.0, state.guard + 8)
+                    self.effects.append(Effect("parry", *hits[0].position, index, 1.5))
+                    for hit in hits:
+                        if hit.melee:
+                            attacker = fighters[hit.source].combat
+                            attacker.hitlag = max(attacker.hitlag, 9)
+                    continue
                 state.guard -= sum(hit.strike.damage for hit in hits) * 2.65 * damage_multiplier
                 state.guard_delay = 24
                 state.hitlag = max(state.hitlag, 3)
@@ -323,6 +358,11 @@ class Combat:
                 target.damage += damage
                 target.damage_received += damage
                 fighters[hit.source].damage_dealt += damage
+            frost = max(hit.strike.frost_ticks for hit in hits)
+            if frost and not state.frost_immunity:
+                state.frost_ticks = frost
+                state.frost_immunity = frost + 75
+                self.effects.append(Effect("frost", target.x, target.y - 32, index))
 
             def launch_power(hit: Contact) -> float:
                 strike = hit.strike
@@ -331,6 +371,10 @@ class Combat:
 
             hit = max(hits, key=lambda contact: (launch_power(contact), -contact.source))
             power = launch_power(hit) / target.stats.weight * knockback_multiplier
+            armor = state.attack
+            if (armor and armor.definition.phase(armor.frame) == "active" and 0 < power <= armor.definition.armor):
+                self.effects.append(Effect("armor", target.x, target.y - 33, index))
+                continue
             angle = radians(hit.strike.angle)
             target.horizontal_speed = cos(angle) * power * hit.facing
             target.vertical_speed = -sin(angle) * power

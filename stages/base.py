@@ -21,6 +21,24 @@ class Platform:
 
 
 @dataclass(frozen=True)
+class Vent:
+    x: int
+    width: int = 108
+    height: int = 96
+    period: int = 420
+    warning: int = 65
+    active: int = 30
+
+    def phase(self, tick: int) -> str:
+        step = tick % self.period
+        if step >= self.period - self.active:
+            return "active"
+        if step >= self.period - self.active - self.warning:
+            return "warning"
+        return ""
+
+
+@dataclass(frozen=True)
 class Stage:
     name: str
     main: Platform
@@ -30,6 +48,9 @@ class Stage:
     blast_right: float
     blast_top: float
     blast_bottom: float
+    id: str = "battlefield"
+    theme: str = "Ancient stone above the mountains"
+    vent: Vent | None = None
 
     @property
     def platforms(self) -> tuple[Platform, ...]:

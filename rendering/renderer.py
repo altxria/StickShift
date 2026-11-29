@@ -13,11 +13,11 @@ from core.config import ASSET_DIR, DATA_DIR, SIMULATION_HZ, VIEW_SIZE
 from core.simulation import FighterPose, Snapshot
 from gameplay.attacks import Action
 from rendering.animation import AnimationController
-from rendering.battlefield_art import paint_battlefield
 from rendering.camera import ArenaCamera
 from rendering.effects import Effects, box_rect, draw_barrier, draw_projectile, draw_slash, draw_special_trail
 from rendering.placeholder_sprites import load_placeholders
 from rendering.spritesheet import SpriteLoader
+from rendering.stage_art import PALETTES, paint_stage, paint_vent
 from stages.base import Stage
 
 PAPER = (231, 243, 242)
@@ -92,7 +92,7 @@ class Renderer:
         self.canvas = pygame.Surface(VIEW_SIZE).convert()
         self.zoomed = pygame.Surface(VIEW_SIZE).convert()
         self.camera = ArenaCamera()
-        self.backdrop = paint_battlefield(stage)
+        self.backdrop = paint_stage(stage)
         self.hud = pygame.Surface(VIEW_SIZE, pygame.SRCALPHA)
         self.scaled: pygame.Surface | None = None
         self.fonts = {size: pygame.font.Font(None, size) for size in (17, 19, 22, 27, 35, 50, 96)}
@@ -137,7 +137,7 @@ class Renderer:
         draw.line(self.hud, LINE, (48, 100), (1232, 100), 1)
         draw.rect(self.hud, (114, 211, 212), (48, 27, 3, 51))
         self._label("S T I C K S H I F T", 50, PAPER, 66, 24)
-        self._label(f"A R E N A   0 1   /   {stage.name.upper()}", 19, MUTED, 68, 66)
+        self._label(f"A R E N A   /   {stage.name.upper()}", 19, MUTED, 68, 66)
 
         draw.rect(self.hud, PANEL, (964, 27, 268, 51), border_radius=8)
         draw.rect(self.hud, LINE, (964, 27, 268, 51), width=1, border_radius=8)
@@ -171,7 +171,8 @@ class Renderer:
     def _card_x(self, index: int) -> int:
         if len(self.lineup) == 2:
             return (48, 1232 - self.card_width)[index]
-        return 48 + 300 * index
+        spread = len(self.lineup) * self.card_width + (len(self.lineup) - 1) * 18
+        return (VIEW_SIZE[0] - spread) // 2 + (self.card_width + 18) * index
 
     def _match_hud(self, snapshot: Snapshot) -> None:
         for index, pose in enumerate(snapshot.fighters):
@@ -185,10 +186,10 @@ class Renderer:
                 tint = (255, round(244 - 168 * intensity), round(240 - 157 * intensity))
                 self._damage_labels[index] = percent, self.fonts[27].render(f"{percent}%", True, tint)
             label = self._damage_labels[index][1]
-            self.canvas.blit(label, label.get_rect(topright=(right - 117, 638)))
+            self.canvas.blit(label, label.get_rect(topright=(right, 638)))
             for stock in range(self.max_stocks):
                 x = right - (self.max_stocks - stock - 1) * 13
-                shape = ((x, 643), (x + 5, 648), (x, 653), (x - 5, 648))
+                shape = ((x, 614), (x + 5, 619), (x, 624), (x - 5, 619))
                 draw.polygon(self.canvas, color if stock < pose.stocks else LINE, shape,
                              0 if stock < pose.stocks else 1)
             show_barrier = bool(character.attacks["down_special"].barrier)
@@ -246,6 +247,9 @@ class Renderer:
         sample.sprite.draw(self.canvas, (x, feet))
         if pose.barrier_ticks:
             draw_barrier(self.canvas, (x, feet - 32), pose.barrier_ticks, tick, color)
+        if pose.frost_ticks:
+            draw.arc(self.canvas, (170, 225, 253), (x - 22, feet - 25, 44, 24), 0.4, 3.0, 2)
+            draw.circle(self.canvas, (217, 247, 255), (x + 22, feet - 30 - tick % 12), 2)
         if pose.action == Action.SHIELD:
             draw.ellipse(self.canvas, GUARD_COLOR, (x - 29, feet - 64, 58, 64), 3)
             draw.arc(self.canvas, PAPER, (x - 25, feet - 60, 50, 56), 0.7, 2.3, 2)
@@ -361,8 +365,12 @@ class Renderer:
         self.canvas.blit(self.backdrop, (0, 0))
         time = (current.tick + alpha) / SIMULATION_HZ
         if particles:
+            palette = PALETTES.get(self.stage.id)
+            tint = palette.trim if palette else (105, 159, 167)
+            drift = 1 if self.stage.id == "frozen" else -1
             for x, y, speed in self.motes:
-                draw.circle(self.canvas, (105, 159, 167), (x, 164 + int((y - 164 - time * speed / 4) % 332)), 1)
+                draw.circle(self.canvas, tint, (x, 164 + int((y - 164 + drift * time * speed / 4) % 332)), 1)
+        paint_vent(self.canvas, self.stage, current.hazard_phase, current.tick)
 
         for index, (old_pose, new_pose) in enumerate(zip(previous.fighters, current.fighters)):
             self._draw_fighter(index, old_pose, new_pose, current.tick, alpha)

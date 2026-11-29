@@ -14,6 +14,7 @@ class Strike:
     angle: float
     hitstun: int
     hitlag: int
+    frost_ticks: int = 0
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,8 @@ class ProjectileSpec:
     width: float = 24.0
     height: float = 18.0
     piercing: bool = False
+    vertical_speed: float = 0.0
+    ground_wave: bool = False
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,8 @@ class Burst:
     y: float | None = None
     steerable: bool = False  # Use held left/right instead of the attack facing.
     recovery_drag: float = 1.0
+    blink: tuple[float, float] | None = None
+    gravity_scale: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,7 @@ class Attack:
     barrier: Barrier | None = None
     effect: str = ""
     radial: bool = False
+    armor: float = 0.0  # Maximum incoming launch power resisted during active frames.
 
     @property
     def total_frames(self) -> int:
@@ -131,6 +137,10 @@ class CombatState:
     barrier_cooldown: int = 0
     last_hitter: int | None = None
     last_hit_tick: int = -1
+    shield_age: int = 0
+    parry_cooldown: int = 0
+    frost_ticks: int = 0
+    frost_immunity: int = 0
 
     def enter(self, action: Action, remaining: int = 0) -> None:
         self.action, self.remaining, self.attack = action, remaining, None

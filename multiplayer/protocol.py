@@ -12,6 +12,7 @@ from gameplay.attacks import Action
 from gameplay.combat import Effect, ProjectilePose
 from gameplay.fighter import Motion
 from gameplay.hitboxes import Box
+from stages.catalog import STAGES
 
 VERSION = 1
 CLIENT_LIMIT = 1024
@@ -71,7 +72,10 @@ def client_message(raw) -> dict:
     elif kind == "ready":
         valid = fields == {"ready"} and type(message["ready"]) is bool
     elif kind == "rules":
-        valid = fields == {"stocks", "seconds"} and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
+        valid = ({"stocks", "seconds"} <= fields <= {"stocks", "seconds", "stage", "hazards"}
+                 and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
+                 and ("stage" not in fields or isinstance(message["stage"], str) and message["stage"] in STAGES)
+                 and ("hazards" not in fields or type(message["hazards"]) is bool))
     elif kind in {"leave", "start", "rematch", "list_rooms", "back_lobby"}:
         valid = not fields
     elif kind == "ping":

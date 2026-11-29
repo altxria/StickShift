@@ -50,6 +50,7 @@ class FighterPose:
     barrier_ticks: int = 0
     barrier_cooldown: int = 0
     eliminated_tick: int | None = None
+    frost_ticks: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class Snapshot:
     hitboxes: tuple[tuple[int, Box], ...] = ()
     effects: tuple[Effect, ...] = ()
     countdown_ticks: int = 0
+    hazard_phase: str = ""
 
 
 class Simulation:
@@ -81,6 +83,7 @@ class Simulation:
         self.remaining_ticks = self.rules.duration_seconds * SIMULATION_HZ or None
         self.combat = Combat()
         self.eliminated_at: dict[int, int] = {}
+        self.vent_hits: set[int] = set()
         self.fighters = [Fighter(x, y, self._spawn_facing(index), self.lineup[index], stocks=self.rules.stocks)
                          for index, (x, y) in enumerate(self.stage.spawns)]
 
@@ -110,6 +113,7 @@ class Simulation:
             active.append(index)
         self.combat.step(self.fighters, inputs, active, self.stage, self.tick,
                          self.rules.damage_multiplier, self.rules.knockback_multiplier)
+        self._stage_hazard(active)
         for index in active:
             fighter = self.fighters[index]
             if self.stage.outside_blast_zone(fighter.x, fighter.y):
@@ -134,6 +138,36 @@ class Simulation:
         if self.remaining_ticks is not None:
             self.remaining_ticks -= 1
         self._check_result()
+
+    def _hazard_phase(self) -> str:
+        if self.rules.hazards and self.stage.vent and not self.countdown_ticks:
+            return self.stage.vent.phase(self.tick - self.rules.countdown_ticks)
+        return ""
+
+    def _stage_hazard(self, active: list[int]) -> None:
+        vent = self.stage.vent
+        if not vent or self._hazard_phase() != "active":
+            self.vent_hits.clear()
+            return
+        zone = Box(vent.x, self.stage.main.y - vent.height, vent.width, vent.height + 1)
+        for index in active:
+            fighter = self.fighters[index]
+            if (index in self.vent_hits or fighter.invincibility_ticks or dodge_invincible(fighter)
+                    or not zone.overlaps(fighter.hurtbox)):
+                continue
+            self.vent_hits.add(index)
+            if fighter.combat.action == Action.SHIELD:
+                fighter.combat.guard = max(0.0, fighter.combat.guard - 20)
+                continue
+            damage = 9 * self.rules.damage_multiplier
+            fighter.damage += damage
+            fighter.damage_received += damage
+            fighter.horizontal_speed = 1.4 if fighter.x > zone.center[0] else -1.4
+            fighter.vertical_speed = -9.5 * self.rules.knockback_multiplier
+            fighter.variable_jump = fighter.fast_falling = False
+            fighter.jump_buffer = fighter.coyote_left = 0
+            fighter.combat.enter(Action.HITSTUN, 17)
+            self.combat.effects.append(Effect("vent_hit", fighter.x, fighter.y - 25, index))
 
     def _respawn(self, index: int) -> None:
         self.fighters[index].respawn(self.stage.spawns[index], self._spawn_facing(index), self.rules.invincibility_ticks)
@@ -170,6 +204,7 @@ class Simulation:
                 character_id=fighter.character.id, recovery_available=state.recovery_available,
                 barrier_ticks=state.barrier_ticks, barrier_cooldown=state.barrier_cooldown,
                 eliminated_tick=self.eliminated_at.get(index),
+                frost_ticks=state.frost_ticks,
                 hurtbox=fighter.hurtbox if onstage else None,
                 guard_box=shield_box(fighter) if onstage and state.action == Action.SHIELD else None,
                 dodge_invincible=dodge_invincible(fighter), velocity=(fighter.horizontal_speed, fighter.vertical_speed),
@@ -177,4 +212,4 @@ class Simulation:
             ))
         projectiles = tuple(ProjectilePose(shot.owner, shot.box, shot.facing) for shot in self.combat.projectiles)
         return Snapshot(self.tick, tuple(poses), self.remaining_ticks, self.result, projectiles,
-                        tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks)
+                        tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks, self._hazard_phase())

@@ -52,6 +52,27 @@ def draw_projectile(canvas: pygame.Surface, projectile: ProjectilePose, characte
             dx = x - direction * (16 + i * 8 + tick % 3)
             draw.circle(canvas, color, (dx, y + (i - 1) * 5), 3 - i, 1)
         return
+    if character.id == "earth":
+        draw.polygon(canvas, (96, 94, 61), ((x-16, y+3), (x-12, y-11), (x+1, y-16), (x+12, y-10),
+                                             (x+16, y+8), (x+6, y+15), (x-9, y+13)))
+        draw.polygon(canvas, color, ((x-12, y-9), (x+1, y-14), (x+12, y-8), (x+3, y), (x-9, y+2)))
+        return
+    if character.id == "air":
+        for i in range(3):
+            draw.arc(canvas, color, (x - 19 + 2*i, y - 12 + 4*i, 35 - 4*i, 24 - 6*i), 0.1, 4.1 + 0.2*i, 2)
+        return
+    if character.id == "lightning":
+        points = [(x + direction * dx, y + dy) for dx, dy in ((-28, 6), (-10, -4), (-3, 4), (4, -5), (14, 0))]
+        draw.lines(canvas, color, False, points, 6)
+        draw.lines(canvas, WHITE, False, points, 2)
+        return
+    if character.id == "ice":
+        w, h = round(projectile.box.width / 2), round(projectile.box.height / 2)
+        diamond = ((x - w*direction, y), (x - w//3*direction, y-h), (x+w*direction, y), (x-w//4*direction, y+h))
+        draw.polygon(canvas, (88, 143, 210), diamond)
+        draw.polygon(canvas, color, diamond, 2)
+        draw.line(canvas, WHITE, diamond[1], diamond[2], 2)
+        return
     for i in range(3, 0, -1):
         tail = (x - direction * (8 + i * 8), y + ((tick + 2 * i) % 5) - 2)
         tint = tuple(channel // (i + 1) + 23 for channel in color)
@@ -108,6 +129,38 @@ def draw_special_trail(canvas: pygame.Surface, feet: tuple[int, int], facing: in
             draw.line(canvas, color, (jet - 5, y + 23), (jet, y - height), 4)
             draw.circle(canvas, RIPPLE, (jet, y - height - 8), 3, 1)
         draw.ellipse(canvas, RIPPLE, (x - 27, y + 13, 54, 18), 2)
+    elif effect in ("quake", "stone_charge", "pillar"):
+        if effect == "quake":
+            points = [(x + dx, y + dy) for dx, dy in ((-85, -4), (-52, -16), (-34, -4), (0, -11), (32, -5), (55, -19), (85, -4))]
+        elif effect == "pillar":
+            points = [(x - 22, y + 22), (x - 27, y - 13), (x - 15, y - 38),
+                      (x + 17, y - 42), (x + 25, y + 22)]
+        else:
+            points = [(x + dx * facing, y + dy) for dx, dy in ((-38,-5), (-9,-29), (16,-47), (58,-21), (33,-7))]
+        draw.lines(canvas, color, False, points, 4)
+    elif effect in ("gust", "wind_rise", "wind_drop"):
+        cx = x + 56*facing if effect == "gust" else x
+        cy = y + 17 if effect == "wind_drop" else y - 38
+        for i in range(3):
+            start = (tick % 18) / 18 + i * 0.7
+            draw.arc(canvas, color, (cx - 44 + i*6, cy - 20 + i*5, 88 - i*12, 40 - i*9), start, start + 3.4, 2)
+    elif effect in ("bolt_dash", "blink", "discharge"):
+        radius = 51 if effect == "discharge" else 32
+        for i in range(6):
+            angle = i*tau/6 + (tick % 7)*0.12
+            cx, cy = x + (20*facing if effect == "bolt_dash" else 0), y - 31
+            points = ((cx, cy), (cx + round(cos(angle)*radius*0.64), cy + round(sin(angle)*radius*0.4)),
+                      (cx + round(cos(angle+0.24)*radius*0.72), cy + round(sin(angle+0.24)*radius*0.58)),
+                      (cx + round(cos(angle)*radius), cy + round(sin(angle)*radius)))
+            draw.lines(canvas, color, False, points, 2)
+    elif effect in ("ice_spikes", "ice_rise"):
+        offsets = (0, 21, 48, 73) if effect == "ice_spikes" else (-19, 0, 19)
+        for i, dx in enumerate(offsets):
+            base = x + dx*facing
+            bottom = y + (18 if effect == "ice_rise" else 0)
+            tip = base + (4 + i % 3)*facing, bottom - 34 - (tick + i*7) % 19
+            draw.polygon(canvas, (88, 143, 210), ((base-10,bottom), tip, (base+11,bottom)))
+            draw.line(canvas, color, tip, (base+5, bottom), 2)
 
 
 class Effects:
@@ -129,6 +182,8 @@ class Effects:
                 continue
             character = lineup[effect.player]
             tint = character.color
+            if effect.kind in ("parry", "frost", "vent_hit", "armor"):
+                tint = {"parry": WHITE, "frost": (180, 224, 255), "vent_hit": EMBER, "armor": (233, 195, 127)}[effect.kind]
             color = tuple(round(value * (1 - 0.64 * progress)) for value in tint)
             x, y = effect.x, effect.y
             if effect.kind == "ko":

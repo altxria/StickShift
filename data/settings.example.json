@@ -5,5 +5,8 @@
   "show_fps": false,
   "show_hitboxes": false,
   "dynamic_camera": true,
-  "particles": true
+  "particles": true,
+  "master_volume": 85,
+  "music_volume": 65,
+  "effects_volume": 85
 }

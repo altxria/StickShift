@@ -9,11 +9,17 @@ import sys
 
 from core.config import ROOT_DIR
 
+PAGES_SERVER = "wss://stickshift-server.onrender.com"
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--server", default="", help="public wss:// URL, or ws:// for local testing")
+    parser.add_argument("--server", default=None, help="override the room service; ws:// is for local testing only")
+    parser.add_argument("--pages", action="store_true", help="use the production room service by default")
     args = parser.parse_args()
+    endpoint = args.server if args.server else PAGES_SERVER if args.pages else ""
+    if args.pages and not endpoint.startswith("wss://"):
+        parser.error("GitHub Pages requires a secure wss:// endpoint")
     work = ROOT_DIR / "build" / "web-app"
     site = ROOT_DIR / "build" / "pages"
     work.mkdir(parents=True, exist_ok=True)
@@ -23,7 +29,7 @@ def main() -> None:
         source = ROOT_DIR / name
         if source.exists():
             shutil.copytree(source, work / name, dirs_exist_ok=True, ignore=ignore)
-    (work / "data" / "online.json").write_text(json.dumps({"url": args.server}), encoding="utf-8")
+    (work / "data" / "online.json").write_text(json.dumps({"url": endpoint}), encoding="utf-8")
     subprocess.run([sys.executable, "-m", "pygbag", "--build", "--ume_block", "0", str(work)],
                    check=True)
     site.mkdir(parents=True, exist_ok=True)

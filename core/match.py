@@ -5,6 +5,7 @@ from pathlib import Path
 
 from core.config import DATA_DIR
 from core.settings import read_json_object
+from stages.catalog import STAGES
 
 MATCH_PATH = DATA_DIR / "match.json"
 MATCH_COUNTDOWN = 180
@@ -20,6 +21,8 @@ class MatchRules:
     knockback_multiplier: float = 1.0
     countdown_ticks: int = 0
     training: bool = False
+    stage_id: str = "battlefield"
+    hazards: bool = False
 
     @classmethod
     def load(cls, path: Path = MATCH_PATH) -> "MatchRules":
@@ -27,6 +30,7 @@ class MatchRules:
         defaults = cls()
         stocks = values.get("stocks")
         seconds = values.get("duration_seconds")
+        stage_id = values.get("stage")
 
         def multiplier(key: str) -> float:
             value = values.get(key)
@@ -37,6 +41,8 @@ class MatchRules:
             duration_seconds=seconds if type(seconds) is int and 0 <= seconds <= 3600 else defaults.duration_seconds,
             damage_multiplier=multiplier("damage_multiplier"),
             knockback_multiplier=multiplier("knockback_multiplier"),
+            stage_id=stage_id if isinstance(stage_id, str) and stage_id in STAGES else defaults.stage_id,
+            hazards=values.get("hazards") is True,
         )
 
 

@@ -1,4 +1,4 @@
-"""Generate the disposable Fire and Water PNGs: python -m tools.make_placeholder_sheets."""
+"""Generate the disposable fighter PNGs: python -m tools.make_placeholder_sheets."""
 
 import argparse
 from math import sin, tau
@@ -14,6 +14,10 @@ INK = (10, 20, 32)
 PALETTES = {
     "fire": ((255, 133, 82), (254, 215, 142), (167, 64, 63)),
     "water": ((84, 218, 249), (195, 255, 246), (44, 114, 157)),
+    "earth": ((201, 167, 103), (252, 224, 164), (102, 112, 72)),
+    "air": ((183, 250, 230), (239, 255, 248), (78, 154, 153)),
+    "lightning": ((255, 218, 83), (255, 245, 165), (169, 120, 52)),
+    "ice": ((153, 208, 255), (226, 251, 255), (74, 117, 194)),
 }
 
 # Phases/poses in order: head, hip, rear hand, lead hand, rear foot, lead foot.
@@ -107,8 +111,16 @@ def paint_pose(size, points, element, frame) -> pygame.Surface:
         tail = ((hx - 7, hy + 9), (hx - 20, hy + 10 + frame % 3), (hx - 16, hy + 17), (hx - 3, hy + 14))
         draw.polygon(sprite, INK, tail)
         draw.line(sprite, light, tail[1], tail[3], 2)
-    else:
+    elif element == "water":
         draw.arc(sprite, light, (hx - 18, hy - 10, 20, 27), 1.6, 4.7, 2)
+    elif element == "air":
+        draw.arc(sprite, light, (hx - 28, hy - 8, 22, 14), 0.15, 4.6, 2)
+    elif element == "lightning":
+        draw.lines(sprite, light, False, ((hx - 8, hy - 4), (hx - 14, hy - 10), (hx - 18, hy - 3), (hx - 25, hy - 7)), 2)
+    elif element == "ice":
+        draw.polygon(sprite, shadow, ((hx - 4, hy - 8), (hx - 16, hy - 13), (hx - 16, hy + 4), (hx - 6, hy + 5)))
+    else:
+        draw.polygon(sprite, shadow, ((hx - 7, hy + 3), (hx - 20, hy + 11), (hx - 18, hy + 24), (hx, hy + 17)))
 
     draw.circle(sprite, INK, (hx, hy), 14)
     draw.circle(sprite, body, (hx, hy), 11)
@@ -120,10 +132,13 @@ def paint_pose(size, points, element, frame) -> pygame.Surface:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--combat-only", action="store_true", help="leave the existing movement sheets alone")
+    parser.add_argument("fighters", nargs="*", metavar="FIGHTER", help="only regenerate the named fighters")
     args = parser.parse_args()
+    if any(fighter not in PALETTES for fighter in args.fighters):
+        parser.error("valid fighters: " + ", ".join(PALETTES))
     width, height = CELL_SIZE
     combat_width, combat_height = COMBAT_CELL_SIZE
-    for element in PALETTES:
+    for element in args.fighters or PALETTES:
         directory = ASSET_DIR / "characters" / element
         directory.mkdir(parents=True, exist_ok=True)
         if not args.combat_only:

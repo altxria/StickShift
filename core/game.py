@@ -18,9 +18,10 @@ from core.match import MATCH_COUNTDOWN, MATCH_PATH, MatchRules
 from core.settings import SETTINGS_PATH, Settings
 from core.simulation import Simulation
 from multiplayer.client import OnlineSession
+from rendering.audio import Audio
 from rendering.lobby import LobbyPanel
 from rendering.renderer import RESULT_MENU, RESULT_REMATCH, Renderer, fit_view, present
-from stages.battlefield import battlefield_for
+from stages.catalog import STAGES, stage_for
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +32,10 @@ class Game:
         self.settings_path = settings_path
         self.controls_path = controls_path
         self.settings = Settings.load(settings_path)
+        self.audio = None
         self.start_in_menu = start_in_menu or IS_BROWSER
-        self.simulation = Simulation(rules=MatchRules.load(match_path))
+        rules = MatchRules.load(match_path)
+        self.simulation = Simulation(stage_for(rules.stage_id, 2), rules=rules)
 
     def _open_display(self) -> None:
         if IS_BROWSER:
@@ -53,6 +56,8 @@ class Game:
         if display_changed and not IS_BROWSER:
             self._open_display()
         self.settings.save(self.settings_path)
+        if self.audio:
+            self.audio.apply_volume(self.settings)
         return self.settings
 
     def run(self, frame_limit: int | None = None) -> None:
@@ -62,6 +67,9 @@ class Game:
         try:
             pygame.display.init()
             pygame.font.init()
+            self.audio = Audio()
+            if not IS_BROWSER:
+                self.audio.start(self.settings)
             self._open_display()
             pygame.display.set_caption(f"{TITLE} | Elemental Battlefield")
             bindings = load_bindings(self.controls_path, count=4)
@@ -117,7 +125,7 @@ class Game:
 
         def start_local(rules, lineup):
             nonlocal local_running, renderer
-            stage = battlefield_for(len(lineup))
+            stage = stage_for(rules.stage_id, len(lineup))
             if rules.training:
                 stage = replace(stage, spawns=((546.0, float(stage.main.y)), (686.0, float(stage.main.y))))
             self.simulation = Simulation(stage, rules, lineup)
@@ -172,7 +180,10 @@ class Game:
                 if online_match != self.online.match or online_renderer is None:
                     lineup = tuple(ROSTER[p["character"]] for p in lobby["players"])
                     names = tuple(p["name"] for p in lobby["players"])
-                    online_renderer = Renderer(battlefield_for(len(lineup)), bindings, lobby["stocks"], lineup, names, online=True)
+                    stage_id = lobby.get("stage", "battlefield")
+                    if stage_id not in STAGES:
+                        stage_id = "battlefield"
+                    online_renderer = Renderer(stage_for(stage_id, len(lineup)), bindings, lobby["stocks"], lineup, names, online=True)
                     online_match = self.online.match
                     online_draw_tick = -1
                     panel.blur()
@@ -183,6 +194,8 @@ class Game:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     return
+                if IS_BROWSER and event.type in (pygame.MOUSEBUTTONDOWN, pygame.KEYDOWN):
+                    self.audio.start(self.settings)
                 mouse_position = (0.0, 0.0)
                 if event.type == pygame.MOUSEBUTTONDOWN:
                     viewport = fit_view(pygame.display.get_surface().get_size())
@@ -250,6 +263,7 @@ class Game:
                     renderer.advance_animations(current)
                     if current.tick != previous.tick:
                         renderer.effects.record(current.tick, current.effects)
+                        self.audio.play(current.effects)
                 elif mode == "online":
                     self.online.input(keyboard.take_inputs()[0])
             last_frame = now
@@ -273,6 +287,7 @@ class Game:
                 old, new, alpha = self.online.sample(elapsed)
                 for tick, effects in self.online.effects:
                     online_renderer.effects.record(tick, effects)
+                    self.audio.play(effects)
                 self.online.effects.clear()
                 if online_draw_tick != new.tick or new.result:
                     online_renderer.advance_animations(new)

@@ -2,8 +2,8 @@
 
 ## Add or replace a sprite sheet
 
-1. Place a PNG with a transparent background in `assets/characters/fire/` or `assets/characters/water/`. `spritesheet.png` is a suggested name, not a requirement. Export the art facing **right**; the game mirrors it automatically.
-2. Copy [`data/animations/fire.example.json`](../data/animations/fire.example.json) to `data/animations/fire.json` or `data/animations/water.json`. Change the PNG paths and dimensions to match your art. Paths are relative to the JSON file's directory, not where you launch Python. Forward slashes work on Windows too.
+1. Place a PNG with a transparent background in `assets/characters/<fighter>/`, where the fighter ID is `fire`, `water`, `earth`, `air`, `lightning`, or `ice`. `spritesheet.png` is a suggested name, not a requirement. Export the art facing **right**; the game mirrors it automatically.
+2. Copy [`data/animations/fire.example.json`](../data/animations/fire.example.json) to `data/animations/<fighter>.json`. Change the PNG paths and dimensions to match your art. Paths are relative to the JSON file's directory, not where you launch Python. Forward slashes work on Windows too.
 3. Preview the clip and restart the game to load changes. No Python edits are needed. A custom clip replaces just that animation; a missing or malformed clip does not disable gameplay.
 
 ## Layout and timing
@@ -45,6 +45,8 @@ python -m tools.preview_sprites fire --config data/animations/fire.example.json
 
 Use **Up/Down** to switch clips, **Space** to play or pause, **Left/Right** to inspect individual frames, **F** to flip, and **+/−** to zoom. The marked crosshair is the world foot position. **WASD** applies a trial nudge in rendered pixels before zoom, and **Home** clears it. The tool does not write to your JSON; apply the final adjustment there in source pixels (divide the trial nudge by the art scale if it is not `1`). In a match, **F2** displays sprite and combat frame numbers with actual collision geometry.
 
-## Other assets
+## Audio and other assets
 
-Audio and external stage art are not loaded yet. For handoff, keep sound effects under `assets/sounds/`, music under `assets/music/`, and optional fonts and background art under `assets/fonts/` and `assets/backgrounds/`. Include filenames, intended use, and licensing information.
+Optional OGG sound files under `assets/sounds/` are loaded by name: `hit.ogg`, `block.ogg`, `parry.ogg`, `ko.ogg`, `cast.ogg`, `shield_break.ogg`, and `vent_hit.ogg`. Put an optional looping track at `assets/music/battlefield.ogg`. The game runs silently with empty folders. In the browser, playback attempts to start on the first in-game click or keypress. Rebuild Pages after adding assets.
+
+External fonts and stage art are not loaded yet. Include filenames, intended use, and licensing information when handing over assets.

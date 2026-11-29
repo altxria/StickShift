@@ -211,7 +211,8 @@ class OnlineSession:
                     return
         if transport.status == 3 or now - self.last_pong > 17:
             self.close()
-            self.status = "Connection lost. Reconnecting…" if self.token else "Could not connect to server."
+            self.status = ("Connection lost. Reconnecting…" if self.token else
+                           "Online rooms are temporarily unavailable. Try again or play locally.")
             if self.token:
                 self.retry_at = now + 2
 

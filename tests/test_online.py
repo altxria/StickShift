@@ -183,6 +183,23 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(lobby["players"]), 2)
         self.assertFalse(any(p["ready"] for p in lobby["players"]))
 
+    async def test_expanded_roster_and_arena_are_authoritative(self):
+        (host, guest), _ = await self.room(2)
+        await guest.send(encode("rules", stocks=1, seconds=0, stage="sky"))
+        await host.send(encode("rules", stocks=3, seconds=0, stage="volcanic", hazards=True))
+        configured = await self.next(guest, "lobby", lambda m: m.get("stage") == "volcanic")
+        self.assertIs(configured["hazards"], True)
+        await host.send(encode("choose", character="earth"))
+        await guest.send(encode("choose", character="lightning"))
+        await self.next(host, "lobby", lambda m: [p["character"] for p in m["players"]] == ["earth", "lightning"])
+        for socket in (host, guest):
+            await socket.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda m: all(p["ready"] for p in m["players"]))
+        await host.send(encode("start"))
+        initial = (await self.next(guest, "state"))["state"]
+        self.assertEqual([pose["character_id"] for pose in initial["fighters"]], ["earth", "lightning"])
+        self.assertEqual([pose["y"] for pose in initial["fighters"]], [524.0, 524.0])
+
     async def test_desktop_transport_can_create_and_ping_the_server(self):
         from time import monotonic
 

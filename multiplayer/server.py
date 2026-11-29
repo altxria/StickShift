@@ -15,7 +15,7 @@ from core.config import SIMULATION_HZ
 from core.match import MATCH_COUNTDOWN, MatchRules
 from core.simulation import Simulation
 from multiplayer.protocol import CLIENT_LIMIT, client_message, encode, pack_snapshot, unpack_input
-from stages.battlefield import battlefield_for
+from stages.catalog import stage_for
 
 GRACE = 40.0
 IDLE_TIMEOUT = 22.0
@@ -77,7 +77,7 @@ class Room:
 
     def announce(self) -> None:
         self.send(encode("lobby", code=self.code, visibility=self.visibility, match=self.match, running=self.sim is not None,
-                         stocks=self.rules.stocks, seconds=self.rules.duration_seconds,
+                         stocks=self.rules.stocks, seconds=self.rules.duration_seconds, stage=self.rules.stage_id, hazards=self.rules.hazards,
                          players=[dict(name=s.name, character=s.character, ready=s.ready, connected=s.peer is not None,
                                        rematch=s.rematch) for s in self.seats]))
 
@@ -102,7 +102,7 @@ class Room:
             seat.rematch = False
             seat.reset_input()
         lineup = tuple(ROSTER[s.character] for s in self.seats)
-        self.sim = Simulation(battlefield_for(len(lineup)), self.rules, lineup)
+        self.sim = Simulation(stage_for(self.rules.stage_id, len(lineup)), self.rules, lineup)
         self.announce()
         self.status()
 
@@ -192,7 +192,9 @@ class MatchServer:
             elif kind == "ready":
                 seat.ready = message["ready"]
             elif kind == "rules" and seat is room.seats[0]:
-                room.rules = replace(room.rules, stocks=message["stocks"], duration_seconds=message["seconds"])
+                stage = message.get("stage", room.rules.stage_id)
+                room.rules = replace(room.rules, stocks=message["stocks"], duration_seconds=message["seconds"],
+                                     stage_id=stage, hazards=message.get("hazards", room.rules.hazards) and stage == "volcanic")
                 for player in room.seats:
                     player.ready = False
             elif kind == "start" and seat is room.seats[0]:

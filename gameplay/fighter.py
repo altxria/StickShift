@@ -65,14 +65,15 @@ class Fighter:
     def _steer(self, direction: int) -> None:
         if direction:
             self.facing = direction
+        speed = 0.73 if self.combat.frost_ticks else 1.0
         if self.grounded:
-            limit = direction * self.stats.run_speed
+            limit = direction * self.stats.run_speed * speed
             amount = self.stats.ground_acceleration if direction else self.stats.ground_friction
         elif direction:
             # Don't erase run or launch momentum when holding along that velocity.
-            if self.horizontal_speed * direction >= self.stats.air_speed:
+            if self.horizontal_speed * direction >= self.stats.air_speed * speed:
                 return
-            limit = direction * self.stats.air_speed
+            limit = direction * self.stats.air_speed * speed
             amount = self.stats.air_acceleration
         else:
             limit, amount = 0.0, self.stats.air_drag
@@ -84,7 +85,7 @@ class Fighter:
         width = (self.stats.half_width + 4) * 2
         return Box(self.x - width / 2, self.y - height, width, height)
 
-    def move(self, controls: InputState, stage: Stage, *, locked: bool = False) -> None:
+    def move(self, controls: InputState, stage: Stage, *, locked: bool = False, gravity_scale: float = 1.0) -> None:
         if not locked:
             self._steer(controls.horizontal)
         was_grounded = self.grounded
@@ -126,7 +127,7 @@ class Fighter:
 
         terminal = self.stats.fast_fall_speed if self.fast_falling else self.stats.fall_speed
         # Gravity has a terminal fall speed but does not erase fast downward launches.
-        self.vertical_speed = min(max(terminal, self.vertical_speed), self.vertical_speed + self.stats.gravity)
+        self.vertical_speed = min(max(terminal, self.vertical_speed), self.vertical_speed + self.stats.gravity * gravity_scale)
         movement = move_body(self.x, self.y, self.horizontal_speed, self.vertical_speed,
                              self.stats.half_width, self.stats.body_height, stage.platforms, drop=down and not jumped)
         self.x, self.y = movement.x, movement.y

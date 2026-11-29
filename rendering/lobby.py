@@ -4,12 +4,12 @@ from dataclasses import replace
 
 import pygame
 
-from characters import DEFAULT_LINEUP
+from characters import DEFAULT_LINEUP, ROSTER
 from core.browser import IS_BROWSER
 from multiplayer.client import ONLINE_UNAVAILABLE
 from multiplayer.protocol import CODE
-from rendering.battlefield_art import paint_battlefield
-from stages.battlefield import BATTLEFIELD
+from rendering.stage_art import paint_stage
+from stages.catalog import STAGES
 
 INK = (10, 20, 33)
 PANEL = (18, 35, 52)
@@ -17,6 +17,8 @@ PAPER = (230, 246, 245)
 MUTED = (150, 186, 201)
 ACCENT = (109, 221, 210)
 PAGE_SIZE = 5
+ROLES = {"fire": "Rushdown", "water": "Midrange", "earth": "Heavyweight", "air": "Aerial mobility",
+         "lightning": "Speed / combos", "ice": "Space control"}
 
 
 def next_timer(seconds: int) -> int:
@@ -25,6 +27,11 @@ def next_timer(seconds: int) -> int:
 
 def timer_label(seconds: int) -> str:
     return f"{seconds // 60}:{seconds % 60:02}" if seconds else "Untimed"
+
+
+def next_choice(keys, current):
+    choices = tuple(keys)
+    return choices[(choices.index(current) + 1) % len(choices)] if current in choices else choices[0]
 
 
 class LobbyPanel:
@@ -47,8 +54,8 @@ class LobbyPanel:
         self.small = pygame.font.Font(None, 22)
         self.title = pygame.font.Font(None, 57)
         self.buttons = []
-        self.backdrop = paint_battlefield(BATTLEFIELD)
-        self.preview = pygame.transform.smoothscale(self.backdrop, (280, 157))
+        self.backdrop = paint_stage(STAGES["battlefield"])
+        self.previews = {("battlefield", False): pygame.transform.smoothscale(self.backdrop, (280, 157))}
         self.dim = pygame.Surface(self.backdrop.get_size(), pygame.SRCALPHA)
         self.dim.fill((7, 16, 28, 160))
 
@@ -134,7 +141,7 @@ class LobbyPanel:
                     "training": "Training"}
         title = f"{lobby.get('visibility', 'private').title()} lobby" if lobby else headings[self.page]
         self.label(title.upper(), 244, 91, ACCENT, self.title)
-        self.label("ELEMENTAL BATTLEFIELD  /  FIRE & WATER  /  2–4 PLAYERS", 246, 151, MUTED, self.small)
+        self.label("5 ARENAS  /  6 FIGHTERS  /  2–4 PLAYERS", 246, 151, MUTED, self.small)
         pygame.draw.line(surface, (44, 78, 96), (246, 183), (1034, 183))
         if lobby:
             self.draw_room(lobby)
@@ -190,6 +197,7 @@ class LobbyPanel:
             y = 302 + index * 53
             self.label(f"P{index + 1}", 246, y + 11, character.color)
             self.button(310, y, 116, character.name, lambda i=index: self.cycle_fighter(i))
+            self.label(ROLES.get(character.id, ""), 444, y + 13, MUTED, self.small)
         self.label("MATCH SETTINGS", 640, 213, MUTED, self.small)
         rules = self.local_rules
         self.button(640, 238, 170, f"Stocks: {rules.stocks}",
@@ -197,13 +205,29 @@ class LobbyPanel:
         self.button(826, 238, 170, f"Timer: {timer_label(rules.duration_seconds)}",
                     lambda: setattr(self, "local_rules", replace(self.local_rules,
                                                                  duration_seconds=next_timer(self.local_rules.duration_seconds))))
-        self.label("Arena: Elemental Battlefield", 640, 305, MUTED)
-        self.surface.blit(self.preview, (640, 341))
+        stage = STAGES[rules.stage_id]
+        self.button(640, 289, 200, stage.name + "  >", self.cycle_stage)
+        if stage.vent:
+            self.button(855, 289, 141, f"Hazards: {'On' if rules.hazards else 'Off'}",
+                        lambda: setattr(self, "local_rules", replace(self.local_rules, hazards=not self.local_rules.hazards)))
+        self.surface.blit(self.preview(stage.id), (640, 345))
+        self.label(stage.theme, 640, 509, MUTED, self.small)
         self.button(790, 530, 244, "Start match",
                     lambda: start_local(self.local_rules, tuple(self.local_lineup[:self.local_count])), primary=True)
 
     def cycle_fighter(self, index: int) -> None:
-        self.local_lineup[index] = DEFAULT_LINEUP[int(self.local_lineup[index] == DEFAULT_LINEUP[0])]
+        self.local_lineup[index] = ROSTER[next_choice(ROSTER, self.local_lineup[index].id)]
+
+    def cycle_stage(self) -> None:
+        stage = next_choice(STAGES, self.local_rules.stage_id)
+        self.local_rules = replace(self.local_rules, stage_id=stage, hazards=False)
+
+    def preview(self, stage_id: str, *, small: bool = False) -> pygame.Surface:
+        key = (stage_id, small)
+        if key not in self.previews:
+            image = self.preview(stage_id) if small else paint_stage(STAGES[stage_id])
+            self.previews[key] = pygame.transform.smoothscale(image, (177, 99) if small else (280, 157))
+        return self.previews[key]
 
     def online_fields(self) -> None:
         self.field("name", "PLAYER NAME", 246, 223, 230)
@@ -260,14 +284,25 @@ class LobbyPanel:
                     (lambda: self.room_action("rules", stocks=lobby["stocks"] % 9 + 1, seconds=lobby["seconds"])) if host else None)
         self.button(874, 244, 160, f"Timer: {timer_label(lobby['seconds'])}",
                     (lambda: self.room_action("rules", stocks=lobby["stocks"], seconds=next_timer(lobby["seconds"]))) if host else None)
-        self.label("Arena: Elemental Battlefield", 720, 306, MUTED, self.small)
-        self.button(246, 461, 103, "Fire", lambda: self.room_action("choose", character="fire"), primary=player["character"] == "fire")
-        self.button(361, 461, 103, "Water", lambda: self.room_action("choose", character="water"), primary=player["character"] == "water")
-        self.button(477, 461, 118, "Unready" if player["ready"] else "Ready",
+        stage = STAGES.get(lobby.get("stage"), STAGES["battlefield"])
+        self.button(720, 293, 170, stage.name + ("  >" if host else ""),
+                    (lambda: self.room_action("rules", stocks=lobby["stocks"], seconds=lobby["seconds"],
+                                              stage=next_choice(STAGES, stage.id), hazards=False)) if host else None)
+        if stage.vent:
+            hazards = lobby.get("hazards", False)
+            self.button(899, 293, 135, f"Hazards: {'On' if hazards else 'Off'}",
+                        (lambda: self.room_action("rules", stocks=lobby["stocks"], seconds=lobby["seconds"],
+                                                  stage=stage.id, hazards=not hazards)) if host else None)
+        self.surface.blit(self.preview(stage.id, small=True), (720, 346))
+        for index, (key, character) in enumerate(ROSTER.items()):
+            self.button(246 + (index % 3) * 114, 452 + (index // 3) * 46, 104, character.name,
+                        lambda k=key: self.room_action("choose", character=k), primary=player["character"] == key)
+        self.button(595, 461, 115, "Unready" if player["ready"] else "Ready",
                     lambda: self.room_action("ready", ready=not player["ready"]))
         startable = host and len(players) >= 2 and all(p["ready"] and p["connected"] for p in players)
         self.button(834, 461, 200, "Start match", (lambda: self.room_action("start")) if startable else None, primary=True)
-        self.label("Waiting for at least two ready players." if host else "The host starts the match when everyone is ready.",
+        self.label("Everyone is ready." if startable else "Waiting for at least two ready players." if host
+                   else "The host starts the match when everyone is ready.",
                    246, 545, MUTED, self.small)
         self.button(895, 91, 139, "Leave room", self.leave_room)
 
@@ -282,7 +317,7 @@ class LobbyPanel:
         self.label("P3:  Z/C move   X jump   V drop   B attack   N special   M shield", 246, 324)
         self.label("P4:  Numpad 4/6 move   8 jump   5 drop   1 attack   2 special   3 shield", 246, 371)
         self.label("Hold a direction to change specials. Up + Special recovers offstage.", 246, 448, MUTED)
-        self.label("F4 opens this menu. Enter rematches on the results screen.", 246, 495, MUTED)
+        self.label("Tap Shield just before impact to parry. Hold it to block normally.", 246, 495, MUTED)
 
     def draw_settings(self) -> None:
         config = self.settings
@@ -301,6 +336,11 @@ class LobbyPanel:
                         lambda: self.change_settings(resolution=size))
             self.button(570, 303, 230, f"Fullscreen: {'On' if config.fullscreen else 'Off'}",
                         lambda: self.change_settings(fullscreen=not self.settings.fullscreen))
+        self.label("AUDIO", 818, 216, MUTED, self.small)
+        for index, (field, label) in enumerate((("master_volume", "Master"), ("music_volume", "Music"),
+                                                ("effects_volume", "Effects"))):
+            self.button(818, 248 + index * 55, 216, f"{label}: {getattr(config, field)}%",
+                        lambda key=field: self.change_settings(**{key: ((getattr(self.settings, key) // 25 + 1) * 25) % 125}))
         self.label("Changes save automatically. Hitbox mode uses a fixed camera.", 246, 541, MUTED, self.small)
 
     def change_settings(self, **fields) -> None:
@@ -314,7 +354,7 @@ class LobbyPanel:
             self.button(246, y + 22, 150, self.local_lineup[index].name, lambda i=index: self.cycle_fighter(i))
         self.button(438, 365, 183, f"Dummy damage: {self.dummy_damage}%",
                     lambda: setattr(self, "dummy_damage", (self.dummy_damage + 25) % 225))
-        self.surface.blit(self.preview, (724, 276))
+        self.surface.blit(self.preview("battlefield"), (724, 276))
         self.button(790, 530, 244, "Start training",
                     lambda: start_training(tuple(self.local_lineup[:2]), self.dummy_damage), primary=True)
 

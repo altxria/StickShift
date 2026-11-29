@@ -18,7 +18,7 @@ On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` in place o
 
 The dependency is **pygame-ce** (Pygame Community Edition), imported as `pygame`. Use a clean virtual environment rather than installing it alongside the `pygame` package, which uses the same import name.
 
-Desktop and browser open in the main menu. Choose **Local match**, **Public rooms**, **Private rooms**, or **Training**. Set stocks and timer in a lobby before starting. Online connects automatically; players never enter a server URL. For hosting and deployment, see the [deployment guide](docs/DEPLOYMENT.md).
+Desktop and browser open in the main menu. Choose **Local match**, **Public rooms**, **Private rooms**, or **Training**. Set the arena, stocks, and timer before starting. Volcanic Ruins also has optional lava vents. Online connects automatically when the room service is running; players never enter a server URL. For hosting and deployment, see the [deployment guide](docs/DEPLOYMENT.md).
 
 In **Training**, choose both fighters and a starting damage percentage for the stationary dummy. Stocks are unlimited. Pause to reset positions and restore starting damage. Desktop supports `python main.py --quick-match` to bypass the menu.
 
@@ -48,11 +48,22 @@ To recover, hold **Up** (W for Fire, ↑ for Water), then tap Special. Also hold
 
 Hold Shield on the ground to block, or press Shield with a direction for a roll, spot dodge (Down), or directional air dodge. Only one air dodge is available per airtime. Shielding drains the guard meter; hits drain it faster. Release Shield to regenerate it, or risk a shield break that leaves you open.
 
+Press Shield just before a hit to **parry** instead. A parry protects your shield meter and briefly freezes melee attackers. It has a short cooldown; holding Shield gives you a normal block, not repeated parries.
+
+| Fighter | Role | Neutral / Side / Up / Down special |
+| --- | --- | --- |
+| Earth | Heavyweight | Rock lob / armored shoulder charge / rising pillar / armored quake |
+| Air | Aerial mobility | Wind orb / horizontal gust / wind rise / hover with a downward gust |
+| Lightning | Speed and combos | Spark bolt / lightning dash / directional blink / radial discharge |
+| Ice | Space control | Ice shard / ground wave / ice lift / ground spikes |
+
+Ice slows movement briefly; frost does not stack or refresh while its immunity window is active. Lightning's blink stops at solid stage geometry. Earth still takes damage through armor; strong launches break through it.
+
 Each fighter starts with three stocks by default. After the countdown, hits add damage percentage and launch fighters farther at higher percentages. Cross a blast boundary and you lose a stock. The last survivor wins. **Esc** pauses a local match, **F4** opens the menu, and **Enter** rematches from results. **F2** shows collision and frame data, **F3** shows FPS, and **F11** toggles desktop fullscreen. Online play has no manual pause; the host can return everyone to the lobby from results.
 
 ## Settings
 
-- The **Settings** menu saves camera tracking, particles, FPS counter, and collision overlay preferences. Desktop also supports resolution and fullscreen. Browser settings use local storage. For advanced desktop settings such as the render cap, see `data/settings.example.json`.
+- The **Settings** menu saves camera tracking, particles, FPS counter, collision overlay, and audio volumes. Desktop also supports resolution and fullscreen. Browser settings use local storage. For advanced desktop settings such as the render cap, see `data/settings.example.json`.
 - Copy `data/controls.example.json` to `data/controls.json` to change key bindings. Key names include `"a"`, `"space"`, and `"left"`. Omitted or invalid entries use defaults; global shortcuts are reserved. The grab input is not in use yet.
 - Copy `data/match.example.json` to `data/match.json` to set `stocks` (1–9), `duration_seconds` (0–3600; `0` means untimed), `damage_multiplier`, or `knockback_multiplier` (0.25–3.0). When time expires, more stocks win; equal stocks compare lowest damage, then draw.
 - Local configuration files are optional and ignored by Git. Some keyboards limit how many keys register together; remapping can help work around this.
@@ -69,7 +80,7 @@ Each fighter starts with three stocks by default. After the countdown, hits add 
 | `gameplay/fighter.py`, `gameplay/physics.py` | Movement and swept platform collision |
 | `gameplay/attacks.py`, `gameplay/combat.py` | Shared frame data, attack selection, defense, and simultaneous hit resolution |
 | `gameplay/hitboxes.py`, `gameplay/projectiles.py` | World-space geometry and swept projectile collision |
-| `stages/` | Stage geometry, spawns, and blast boundaries |
+| `stages/` | Arena catalog, collision layouts, spawns, a timed hazard, and blast boundaries |
 | `rendering/spritesheet.py`, `rendering/animation.py` | PNG extraction and caching, clip selection, and attack synchronization |
 | `rendering/` | Menus, camera, cached scenery, HUD, results, and snapshot interpolation |
 | `assets/characters/`, `tools/` | Temporary PNGs, their generator, and the sprite preview |
@@ -79,11 +90,11 @@ Each fighter starts with three stocks by default. After the countdown, hits add 
 
 To tune a fighter, edit `characters/fire.py` or `characters/water.py`. Each profile sets `MovementStats`, copies `BASE_NORMALS`, and overrides or adds attacks by input slot. Startup, active, recovery, and landing lag are measured in 60 Hz ticks. A hitbox is `Box(x, y, width, height)` relative to the fighter's foot anchor in its right-facing pose; negative Y points upward. `Strike` defines damage, launch angle, base knockback, scaling, hitstun, and hitlag. `ProjectileSpec`, `Burst`, and `Barrier` add reusable behaviors on the first active frame. `animation` labels the move but does not drive hit timing. F2 shows gameplay boxes, not the sprite outline.
 
-To add a character, define another `Character` with a unique ID, color, stats, and a move table with the same input keys as Fire and Water, then register it in `characters/__init__.py`. Pass a lineup to `Simulation` when testing. The current menu presents Fire and Water. An asset folder and animation JSON are optional.
+To add a character, define another `Character` with a unique ID, color, stats, and a move table with the same input keys as Fire and Water, then register it in `characters/__init__.py`. Pass a lineup to `Simulation` when testing. An asset folder and animation JSON are optional.
 
 ## Use your own sprites
 
-Put transparent PNGs in `assets/characters/fire/` or `assets/characters/water/`, then create `data/animations/fire.json` or `data/animations/water.json` from the [example config](data/animations/fire.example.json). You can replace a single animation while leaving the rest on the bundled sheets. The [asset guide](docs/ASSET_INTEGRATION.md) explains layouts, timing, foot anchors, and fallback behavior.
+Put transparent PNGs in `assets/characters/<fighter>/`, then create `data/animations/<fighter>.json` from the [example config](data/animations/fire.example.json). You can replace a single animation while leaving the rest on the bundled sheets. The [asset guide](docs/ASSET_INTEGRATION.md) explains sprite layouts and optional OGG audio.
 
 ```console
 python -m tools.preview_sprites fire --clip neutral_attack
@@ -103,6 +114,6 @@ The tests cover movement, match rules, combat, sprites, keyboard input, menu and
 
 ## Current limits and next phase
 
-The game supports 2–4 players on one arena. Some normals are intentionally shared and art is temporary. Online positions interpolate between server snapshots without rollback or prediction. Grabs, charged attacks, ledge grabbing, controllers, touch controls, and audio are not implemented yet.
+The game supports 2–4 players, six fighters, and five arenas. Some normals are intentionally shared. The included sprite sheets are temporary, and no final music or sound effects are bundled. Online positions interpolate between server snapshots without rollback or prediction. Grabs, charged attacks, ledge grabbing, controllers, and touch controls are not implemented yet.
 
-**Phase 8** expands the roster and adds more arenas. Phase 7's arena preview currently shows the only arena, Elemental Battlefield.
+**Phase 9** focuses on balance, polish, performance, and playtesting.

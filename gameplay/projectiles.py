@@ -16,6 +16,7 @@ class Projectile:
     definition: ProjectileSpec
     remaining: int
     vertical_speed: float = 0.0
+    ground_edge: float | None = None
     hit_targets: set[int] = field(default_factory=set)
 
     @property
@@ -26,6 +27,10 @@ class Projectile:
     def stage_contact(self, stage: Stage, dx: float, dy: float) -> float | None:
         box = self.box
         hits = []
+        if self.ground_edge is not None:
+            edge_time = (self.ground_edge - self.x) / dx
+            if 0 <= edge_time <= 1:
+                hits.append(edge_time)
         for platform in stage.platforms:
             if platform.one_way:
                 if dy > 0 and box.bottom <= platform.y <= box.bottom + dy:
