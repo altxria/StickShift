@@ -1,0 +1,109 @@
+"""Versioned JSON messages and the presentation snapshot wire format."""
+
+import json
+import re
+from dataclasses import asdict
+
+from characters import ROSTER
+from controls.state import Button, InputState
+from core.match import MatchResult
+from core.simulation import FighterPose, Snapshot
+from gameplay.attacks import Action
+from gameplay.combat import Effect, ProjectilePose
+from gameplay.fighter import Motion
+from gameplay.hitboxes import Box
+
+VERSION = 1
+CLIENT_LIMIT = 1024
+SERVER_LIMIT = 32768
+BUTTON_MASK = sum(Button)
+CODE = re.compile(r"[A-Z2-9]{6}")
+TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,64}")
+
+
+def encode(kind: str, **fields) -> str:
+    return json.dumps({"v": VERSION, "type": kind, **fields}, separators=(",", ":"), allow_nan=False)
+
+
+def decode(raw, limit: int) -> dict:
+    if not isinstance(raw, str) or len(raw) > limit or len(raw.encode("utf-8", errors="replace")) > limit:
+        raise ValueError("Invalid message size or encoding")
+    try:
+        message = json.loads(raw)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Invalid JSON message") from error
+    if (not isinstance(message, dict) or type(message.get("v")) is not int or message["v"] != VERSION
+            or not isinstance(message.get("type"), str)):
+        raise ValueError("Invalid message or protocol version")
+    return message
+
+
+def integer(value, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def client_message(raw) -> dict:
+    message = decode(raw, CLIENT_LIMIT)
+    kind = message["type"]
+    fields = set(message) - {"v", "type"}
+    valid = False
+    if kind in {"create", "join"}:
+        name = message.get("name")
+        valid = (fields == ({"name"} if kind == "create" else {"name", "code"}) and isinstance(name, str)
+                 and 1 <= len(name.strip()) <= 18 and all(c.isascii() and (c.isalnum() or c in " _-.") for c in name))
+        if valid and kind == "join":
+            code = message.get("code")
+            valid = isinstance(code, str) and CODE.fullmatch(code) is not None
+    elif kind == "resume":
+        token = message.get("token")
+        valid = fields == {"token"} and isinstance(token, str) and TOKEN.fullmatch(token) is not None
+    elif kind == "choose":
+        choice = message.get("character")
+        valid = fields == {"character"} and isinstance(choice, str) and choice in ROSTER
+    elif kind == "ready":
+        valid = fields == {"ready"} and type(message["ready"]) is bool
+    elif kind == "rules":
+        valid = fields == {"stocks", "seconds"} and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
+    elif kind in {"leave", "start", "rematch"}:
+        valid = not fields
+    elif kind == "ping":
+        valid = fields == {"id"} and integer(message["id"], 0, 2**31 - 1)
+    elif kind == "input":
+        valid = (fields == {"match", "seq", "held", "pressed", "released"}
+                 and all(integer(message[k], 1, 2**31 - 1) for k in ("match", "seq"))
+                 and all(integer(message[k], 0, BUTTON_MASK) for k in ("held", "pressed", "released")))
+    if not valid:
+        raise ValueError("Invalid fields for this message")
+    return message
+
+
+def input_fields(state: InputState) -> dict:
+    return {"held": int(state.held), "pressed": int(state.pressed), "released": int(state.released)}
+
+
+def unpack_input(message: dict) -> InputState:
+    return InputState(*(Button(message[key]) for key in ("held", "pressed", "released")))
+
+
+def pack_snapshot(snapshot: Snapshot) -> dict:
+    return asdict(snapshot)
+
+
+def unpack_snapshot(payload: dict) -> Snapshot:
+    data = dict(payload)
+    poses = []
+    for raw in data["fighters"]:
+        player = dict(raw)
+        for name in ("guard_box", "hurtbox"):
+            player[name] = Box(**player[name]) if player[name] is not None else None
+        player["motion"] = Motion(player["motion"])
+        player["action"] = Action(player["action"])
+        player["velocity"] = tuple(player["velocity"])
+        player["attack_timing"] = tuple(player["attack_timing"]) if player["attack_timing"] is not None else None
+        poses.append(FighterPose(**player))
+    data["fighters"] = tuple(poses)
+    data["projectiles"] = tuple(ProjectilePose(p["owner"], Box(**p["box"]), p["facing"]) for p in data["projectiles"])
+    data["hitboxes"] = tuple((i, Box(**box)) for i, box in data["hitboxes"])
+    data["effects"] = tuple(Effect(**e) for e in data["effects"])
+    data["result"] = MatchResult(**data["result"]) if data["result"] else None
+    return Snapshot(**data)

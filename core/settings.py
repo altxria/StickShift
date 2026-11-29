@@ -1,0 +1,85 @@
+"""Load and save local settings without requiring a config file to launch."""
+
+import json
+import logging
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from core.browser import IS_BROWSER, store, stored
+from core.config import DATA_DIR, VIEW_SIZE
+
+SETTINGS_PATH = DATA_DIR / "settings.json"
+MIN_RESOLUTION = (640, 360)
+MAX_RESOLUTION = (7680, 4320)
+logger = logging.getLogger(__name__)
+
+
+def read_json_object(path: Path) -> dict:
+    """Read an optional JSON object; a damaged config is not fatal."""
+    try:
+        # Pygbag's trimmed Python has UTF-8 but may omit the separate BOM codec.
+        value = json.loads(path.read_text(encoding="utf-8").removeprefix("\ufeff"))
+        if not isinstance(value, dict):
+            raise ValueError("expected a JSON object")
+        return value
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        logger.warning("Ignoring %s: %s", path, error)
+        return {}
+
+
+@dataclass(frozen=True)
+class Settings:
+    resolution: tuple[int, int] = VIEW_SIZE
+    fullscreen: bool = False
+    render_fps: int = 60  # 0 means no cap.
+    show_fps: bool = False
+    show_hitboxes: bool = False
+
+    @classmethod
+    def load(cls, path: Path = SETTINGS_PATH) -> "Settings":
+        values = read_json_object(path)
+        if IS_BROWSER:
+            try:
+                saved = json.loads(stored("settings") or "{}")
+                if isinstance(saved, dict):
+                    values.update(saved)
+            except ValueError:
+                pass
+        defaults = cls()
+        resolution = values.get("resolution")
+        if (
+            isinstance(resolution, list)
+            and len(resolution) == 2
+            and all(
+                type(dimension) is int and low <= dimension <= high
+                for dimension, low, high in zip(resolution, MIN_RESOLUTION, MAX_RESOLUTION)
+            )
+        ):
+            window_size = tuple(resolution)
+        else:
+            window_size = defaults.resolution
+        fps = values.get("render_fps")
+        fullscreen = values.get("fullscreen")
+        show_fps = values.get("show_fps")
+        show_hitboxes = values.get("show_hitboxes")
+        return cls(
+            resolution=window_size,
+            fullscreen=fullscreen if isinstance(fullscreen, bool) else defaults.fullscreen,
+            render_fps=fps if type(fps) is int and (fps == 0 or 15 <= fps <= 240) else defaults.render_fps,
+            show_fps=show_fps if isinstance(show_fps, bool) else defaults.show_fps,
+            show_hitboxes=show_hitboxes if isinstance(show_hitboxes, bool) else defaults.show_hitboxes,
+        )
+
+    def save(self, path: Path = SETTINGS_PATH) -> None:
+        if IS_BROWSER:
+            store("settings", json.dumps(asdict(self)))
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+            temporary.replace(path)
+        except OSError as error:
+            logger.warning("Could not save %s: %s", path, error)

@@ -1,0 +1,7 @@
+.venv/
+build/
+__pycache__/
+*.py[cod]
+data/settings.json
+data/controls.json
+data/match.json

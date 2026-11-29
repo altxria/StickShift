@@ -1,0 +1,24 @@
+{
+  "player1": {
+    "left": "a",
+    "right": "d",
+    "up": "w",
+    "down": "s",
+    "jump": "w",
+    "attack": "f",
+    "special": "g",
+    "shield": "h",
+    "grab": "r"
+  },
+  "player2": {
+    "left": "left",
+    "right": "right",
+    "up": "up",
+    "down": "down",
+    "jump": "up",
+    "attack": "j",
+    "special": "k",
+    "shield": "l",
+    "grab": "u"
+  }
+}

@@ -1,0 +1,44 @@
+"""Configuration and result data for the stock match."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from core.config import DATA_DIR
+from core.settings import read_json_object
+
+MATCH_PATH = DATA_DIR / "match.json"
+
+
+@dataclass(frozen=True)
+class MatchRules:
+    stocks: int = 3
+    duration_seconds: int = 0
+    respawn_ticks: int = 36
+    invincibility_ticks: int = 120
+    damage_multiplier: float = 1.0
+    knockback_multiplier: float = 1.0
+
+    @classmethod
+    def load(cls, path: Path = MATCH_PATH) -> "MatchRules":
+        values = read_json_object(path)
+        defaults = cls()
+        stocks = values.get("stocks")
+        seconds = values.get("duration_seconds")
+
+        def multiplier(key: str) -> float:
+            value = values.get(key)
+            return float(value) if type(value) in (int, float) and 0.25 <= value <= 3.0 else 1.0
+
+        return cls(
+            stocks=stocks if type(stocks) is int and 1 <= stocks <= 9 else defaults.stocks,
+            duration_seconds=seconds if type(seconds) is int and 0 <= seconds <= 3600 else defaults.duration_seconds,
+            damage_multiplier=multiplier("damage_multiplier"),
+            knockback_multiplier=multiplier("knockback_multiplier"),
+        )
+
+
+@dataclass(frozen=True)
+class MatchResult:
+    # A None winner means a draw; otherwise this is a zero-based player index.
+    winner: int | None
+    reason: str

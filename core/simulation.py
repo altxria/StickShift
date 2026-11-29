@@ -1,0 +1,164 @@
+"""Authoritative 60 Hz match state: no Pygame, clock, or devices required."""
+
+from dataclasses import dataclass
+
+from characters import DEFAULT_LINEUP
+from characters.base import Character
+from controls.state import InputState
+from core.config import SIMULATION_HZ
+from core.match import MatchResult, MatchRules
+from gameplay.attacks import Action
+from gameplay.combat import Combat, Effect, ProjectilePose, dodge_invincible, shield_box
+from gameplay.fighter import Fighter, Motion
+from gameplay.hitboxes import Box
+from stages.base import Stage
+from stages.battlefield import BATTLEFIELD
+
+
+@dataclass(frozen=True)
+class FighterPose:
+    x: float
+    y: float
+    facing: int
+    reset_count: int
+    motion: Motion = Motion.IDLE
+    motion_tick: int = 0
+    stocks: int = 3
+    falls: int = 0
+    damage: float = 0.0
+    respawn_ticks: int = 0
+    invincibility_ticks: int = 0
+    action: Action = Action.READY
+    action_ticks: int = 0
+    attack_animation: str = ""
+    attack_phase: str = ""
+    attack_frame: int = 0
+    attack_facing: int = 1
+    hitlag: int = 0
+    shield: float = 100.0
+    hurtbox: Box | None = None
+    guard_box: Box | None = None
+    dodge_invincible: bool = False
+    velocity: tuple[float, float] = (0.0, 0.0)
+    damage_dealt: float = 0.0
+    damage_received: float = 0.0
+    knockouts: int = 0
+    attack_timing: tuple[int, int, int] | None = None
+    attack_effect: str = ""
+    character_id: str = ""
+    recovery_available: bool = True
+    barrier_ticks: int = 0
+    barrier_cooldown: int = 0
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    tick: int
+    fighters: tuple[FighterPose, ...]
+    remaining_ticks: int | None = None
+    result: MatchResult | None = None
+    projectiles: tuple[ProjectilePose, ...] = ()
+    hitboxes: tuple[tuple[int, Box], ...] = ()
+    effects: tuple[Effect, ...] = ()
+
+
+class Simulation:
+    def __init__(self, stage: Stage = BATTLEFIELD, rules: MatchRules = MatchRules(),
+                 lineup: tuple[Character, ...] = DEFAULT_LINEUP) -> None:
+        if not lineup or len(lineup) != len(stage.spawns):
+            raise ValueError("Provide one character for each stage spawn")
+        self.stage = stage
+        self.rules = rules
+        self.lineup = lineup
+        self.restart()
+
+    def restart(self) -> None:
+        self.tick = 0
+        self.result: MatchResult | None = None
+        self.remaining_ticks = self.rules.duration_seconds * SIMULATION_HZ or None
+        self.combat = Combat()
+        self.fighters = [Fighter(x, y, self._spawn_facing(index), self.lineup[index], stocks=self.rules.stocks)
+                         for index, (x, y) in enumerate(self.stage.spawns)]
+
+    @staticmethod
+    def _spawn_facing(index: int) -> int:
+        return 1 if index % 2 == 0 else -1
+
+    def step(self, inputs: tuple[InputState, ...]) -> None:
+        if len(inputs) != len(self.fighters):
+            raise ValueError("Provide exactly one input state per fighter")
+        if self.result is not None:
+            return
+        active = []
+        for index, fighter in enumerate(self.fighters):
+            if not fighter.stocks:
+                continue
+            if fighter.respawn_ticks:
+                fighter.respawn_ticks -= 1
+                if fighter.respawn_ticks == 0:
+                    self._respawn(index)
+                continue
+            fighter.invincibility_ticks = max(0, fighter.invincibility_ticks - 1)
+            active.append(index)
+        self.combat.step(self.fighters, inputs, active, self.stage, self.tick,
+                         self.rules.damage_multiplier, self.rules.knockback_multiplier)
+        for index in active:
+            fighter = self.fighters[index]
+            if self.stage.outside_blast_zone(fighter.x, fighter.y):
+                hitter = fighter.combat.last_hitter
+                if hitter is not None and self.tick - fighter.combat.last_hit_tick <= 180:
+                    self.fighters[hitter].knockouts += 1
+                self.combat.effects.append(Effect("ko", fighter.x, fighter.y - 30, index, 2.0))
+                fighter.stocks -= 1
+                fighter.falls += 1
+                fighter.invincibility_ticks = 0
+                fighter.damage = 0.0
+                if fighter.stocks:
+                    fighter.respawn_ticks = self.rules.respawn_ticks
+                    if not fighter.respawn_ticks:
+                        self._respawn(index)
+        self.tick += 1
+        if self.remaining_ticks is not None:
+            self.remaining_ticks -= 1
+        self._check_result()
+
+    def _respawn(self, index: int) -> None:
+        self.fighters[index].respawn(self.stage.spawns[index], self._spawn_facing(index), self.rules.invincibility_ticks)
+
+    def _check_result(self) -> None:
+        living = [index for index, fighter in enumerate(self.fighters) if fighter.stocks]
+        if len(living) <= 1 and len(self.fighters) > 1:
+            self.result = MatchResult(living[0] if living else None, "stocks")
+        elif self.remaining_ticks == 0:
+            scores = [(fighter.stocks, -fighter.damage) for fighter in self.fighters]
+            best = max(scores)
+            self.result = MatchResult(scores.index(best) if scores.count(best) == 1 else None, "time")
+
+    def snapshot(self) -> Snapshot:
+        poses = []
+        for fighter in self.fighters:
+            state = fighter.combat
+            attack = state.attack
+            onstage = fighter.stocks and not fighter.respawn_ticks
+            poses.append(FighterPose(
+                fighter.x, fighter.y, fighter.facing, fighter.reset_count, fighter.motion, fighter.motion_tick,
+                fighter.stocks, fighter.falls, fighter.damage, fighter.respawn_ticks, fighter.invincibility_ticks,
+                action=state.action, action_ticks=state.remaining, hitlag=state.hitlag, shield=state.guard,
+                attack_animation=attack.definition.animation if attack else "",
+                attack_phase=attack.definition.phase(attack.frame) if attack else "",
+                attack_frame=attack.frame if attack else 0,
+                attack_facing=attack.facing if attack else fighter.facing,
+                attack_timing=(attack.definition.startup, attack.definition.active, attack.definition.recovery)
+                if attack else None,
+                attack_effect=attack.definition.effect if attack and (not attack.definition.ground_only or fighter.grounded)
+                else "",
+                character_id=fighter.character.id, recovery_available=state.recovery_available,
+                barrier_ticks=state.barrier_ticks, barrier_cooldown=state.barrier_cooldown,
+                hurtbox=fighter.hurtbox if onstage else None,
+                guard_box=shield_box(fighter) if onstage and state.action == Action.SHIELD else None,
+                dodge_invincible=dodge_invincible(fighter), velocity=(fighter.horizontal_speed, fighter.vertical_speed),
+                damage_dealt=fighter.damage_dealt, damage_received=fighter.damage_received, knockouts=fighter.knockouts,
+            ))
+        projectiles = tuple(ProjectilePose(shot.owner, shot.box, shot.facing) for shot in self.combat.projectiles)
+        return Snapshot(self.tick, tuple(poses), self.remaining_ticks, self.result, projectiles,
+                        tuple(self.combat.hitboxes), tuple(self.combat.effects))

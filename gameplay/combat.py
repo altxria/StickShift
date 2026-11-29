@@ -1,0 +1,353 @@
+"""Advance actions, collect all attack contacts, then resolve them together."""
+
+from dataclasses import dataclass
+from math import cos, radians, sin
+
+from controls.state import Button, InputState
+from gameplay.attacks import Action, AttackAction, Strike
+from gameplay.fighter import Fighter
+from gameplay.hitboxes import Box, sweep_time
+from gameplay.projectiles import Projectile
+from stages.base import Stage
+
+DODGE_TICKS = 17
+BREAK_TICKS = 65
+TIMED = {Action.DODGE, Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG}
+
+
+@dataclass(frozen=True)
+class Effect:
+    kind: str
+    x: float
+    y: float
+    player: int
+    strength: float = 1.0
+
+
+@dataclass(frozen=True)
+class ProjectilePose:
+    owner: int
+    box: Box
+    facing: int
+
+
+@dataclass(frozen=True)
+class Contact:
+    source: int
+    target: int
+    strike: Strike
+    facing: int
+    shielded: bool
+    position: tuple[float, float]
+    melee: bool
+
+
+def dodge_invincible(fighter: Fighter) -> bool:
+    return fighter.combat.action == Action.DODGE and 3 <= DODGE_TICKS - fighter.combat.remaining <= 11
+
+
+def shield_box(fighter: Fighter) -> Box:
+    return Box(fighter.x - 28, fighter.y - 64, 56, 64)
+
+
+def _pick_attack(fighter: Fighter, controls: InputState) -> tuple[str, int]:
+    direction = controls.horizontal
+    if controls.just_pressed(Button.SPECIAL):
+        if controls.is_held(Button.UP):
+            return "up_special", direction or fighter.facing
+        if controls.is_held(Button.DOWN):
+            return "down_special", direction or fighter.facing
+        return ("side_special" if direction else "neutral_special"), direction or fighter.facing
+    if controls.is_held(Button.DOWN):
+        return ("down" if fighter.grounded else "down_air"), direction or fighter.facing
+    if controls.is_held(Button.UP):
+        return ("up" if fighter.grounded else "up_air"), direction or fighter.facing
+    if not fighter.grounded:
+        if not direction:
+            return "neutral_air", fighter.facing
+        return ("forward_air" if direction == fighter.facing else "back_air"), direction
+    if direction:
+        running = fighter.horizontal_speed * direction >= fighter.stats.run_speed * 0.84
+        return ("dash" if running else "side"), direction
+    return "jab", fighter.facing
+
+
+class Combat:
+    def __init__(self) -> None:
+        self.projectiles: list[Projectile] = []
+        self.hitboxes: list[tuple[int, Box]] = []
+        self.effects: list[Effect] = []
+
+    def step(self, fighters: list[Fighter], inputs: tuple[InputState, ...], active: list[int], stage: Stage,
+             tick: int, damage_multiplier: float, knockback_multiplier: float) -> None:
+        self.effects.clear()
+        self.hitboxes.clear()
+        frozen = {i for i in active if fighters[i].combat.hitlag > 0}
+        for index in active:
+            fighter = fighters[index]
+            state = fighter.combat
+            state.barrier_cooldown = max(0, state.barrier_cooldown - 1)
+            if state.barrier_ticks:
+                state.barrier_ticks -= 1
+                if not state.barrier_ticks:
+                    state.barrier = None
+            if index in frozen:
+                state.hitlag -= 1
+            else:
+                self._move_fighter(index, fighter, inputs[index], stage)
+
+        for index in active:
+            state = fighters[index].combat
+            if index not in frozen and state.action in TIMED:
+                state.remaining = max(0, state.remaining - 1)
+
+        # Snapshot defenses for this tick before applying any hit, including trades.
+        targets = {
+            i: (shield_box(fighters[i]) if fighters[i].combat.action == Action.SHIELD else fighters[i].hurtbox,
+                fighters[i].combat.action == Action.SHIELD)
+            for i in active if not fighters[i].invincibility_ticks and not dodge_invincible(fighters[i])
+        }
+        contacts = self._melee_contacts(fighters, active, frozen, targets)
+        contacts.extend(self._move_projectiles(stage, targets))
+
+        self._resolve(fighters, contacts, tick, damage_multiplier, knockback_multiplier)
+
+    def _move_fighter(self, index: int, fighter: Fighter, controls: InputState, stage: Stage) -> None:
+        state = fighter.combat
+        if state.action in TIMED and state.remaining == 0:
+            if state.action == Action.SHIELD_BREAK:
+                state.guard = max(state.guard, 35.0)
+            state.enter(Action.READY)
+        if state.attack and state.attack.frame == state.attack.definition.total_frames - 1:
+            state.enter(Action.READY)
+        shield_held = controls.is_held(Button.SHIELD)
+        if state.action == Action.SHIELD and (not shield_held or not fighter.grounded):
+            state.enter(Action.READY)
+        if state.action in (Action.READY, Action.SHIELD) and controls.just_pressed(Button.SHIELD):
+            direction = controls.horizontal
+            if fighter.grounded and (direction or controls.is_held(Button.DOWN)):
+                state.enter(Action.DODGE, DODGE_TICKS)
+                fighter.horizontal_speed = direction * 8.0
+                self.effects.append(Effect("dodge", fighter.x, fighter.y - 22, index))
+            elif not fighter.grounded and state.air_dodge_available:
+                state.enter(Action.DODGE, DODGE_TICKS)
+                state.air_dodge_available = False
+                vertical = int(controls.is_held(Button.DOWN)) - int(controls.is_held(Button.UP))
+                fighter.horizontal_speed = direction * 8.5
+                fighter.vertical_speed = vertical * 7.0
+                fighter.variable_jump = False
+                self.effects.append(Effect("dodge", fighter.x, fighter.y - 22, index))
+        if state.action == Action.READY:
+            if shield_held and fighter.grounded:
+                state.enter(Action.SHIELD)
+            elif controls.just_pressed(Button.ATTACK) or controls.just_pressed(Button.SPECIAL):
+                key, facing = _pick_attack(fighter, controls)
+                definition = fighter.character.attacks[key]
+                if ((not definition.ground_only or fighter.grounded)
+                        and (not definition.recovery_move or state.recovery_available)
+                        and (not definition.barrier or not state.barrier_cooldown)):
+                    if key != "back_air":
+                        fighter.facing = facing
+                    state.enter(Action.ATTACK)
+                    state.attack = AttackAction(definition, facing, controls.horizontal)
+                    fighter.invincibility_ticks = 0  # Spawn protection ends when you attack.
+                    fighter.jump_buffer = 0
+
+        if state.action == Action.SHIELD:
+            state.guard_delay = 24
+            state.guard -= 0.42
+            fighter.horizontal_speed = 0.0
+            if state.guard <= 0:
+                self._break_shield(index, fighter)
+        elif state.guard_delay:
+            state.guard_delay -= 1
+        elif state.action != Action.SHIELD_BREAK:
+            state.guard = min(100.0, state.guard + 0.67)
+
+        attack = state.attack
+        if attack is not None:
+            attack.frame += 1
+            move = attack.definition
+            burst = move.burst
+            if burst and attack.frame >= move.startup:
+                if attack.frame == move.startup:
+                    if burst.x is not None:
+                        direction = attack.direction if burst.steerable else attack.facing
+                        fighter.horizontal_speed = burst.x * direction
+                    if burst.y is not None:
+                        fighter.vertical_speed = burst.y
+                        fighter.variable_jump = fighter.fast_falling = False
+                        fighter.coyote_left = 0
+                    if move.recovery_move:
+                        state.recovery_available = False
+                elif move.phase(attack.frame) == "recovery":
+                    drag = min(0.78, burst.recovery_drag) if fighter.grounded else burst.recovery_drag
+                    fighter.horizontal_speed *= drag
+            elif attack.frame == 0 and move.impulse:
+                fighter.horizontal_speed = move.impulse * attack.facing
+            elif fighter.grounded:
+                fighter.horizontal_speed *= 0.78
+        elif state.action == Action.HITSTUN:
+            fighter.horizontal_speed = fighter.horizontal_speed * 0.966 + controls.horizontal * 0.14
+        elif state.action == Action.DODGE:
+            fighter.horizontal_speed *= 0.91
+        elif state.action in (Action.SHIELD_BREAK, Action.LANDING_LAG):
+            fighter.horizontal_speed *= 0.8
+
+        was_grounded = fighter.grounded
+        fighter.move(controls, stage, locked=state.action != Action.READY)
+        if fighter.grounded:
+            state.air_dodge_available = True
+            state.recovery_available = True
+            if not was_grounded and attack and attack.definition.landing_lag:
+                state.enter(Action.LANDING_LAG, attack.definition.landing_lag)
+        if state.action == Action.SHIELD and not fighter.grounded:
+            state.enter(Action.READY)
+
+        attack = state.attack
+        if attack and attack.frame == attack.definition.startup:
+            self._activate(index, fighter, attack)
+
+    def _activate(self, index: int, fighter: Fighter, attack: AttackAction) -> None:
+        move = attack.definition
+        if move.ground_only and not fighter.grounded:
+            return
+        if move.barrier:
+            fighter.combat.barrier = move.barrier
+            fighter.combat.barrier_ticks = move.barrier.duration
+            fighter.combat.barrier_cooldown = move.barrier.cooldown
+        if move.projectile:
+            spec = move.projectile
+            x, y = fighter.x + 24 * attack.facing, fighter.y - 36
+            self.projectiles.append(Projectile(index, x, y, attack.facing, spec, spec.lifetime))
+            self.effects.append(Effect("cast", x, y, index))
+        if move.effect:
+            y = fighter.y if move.effect in ("eruption", "flame_rise", "geyser") else fighter.y - 33
+            self.effects.append(Effect(move.effect, fighter.x, y, index, 1.25))
+
+    def _melee_contacts(self, fighters: list[Fighter], active: list[int], frozen: set[int],
+                        targets: dict[int, tuple[Box, bool]]) -> list[Contact]:
+        contacts = []
+        for index in active:
+            fighter = fighters[index]
+            attack = fighter.combat.attack
+            if index in frozen or not attack or attack.definition.phase(attack.frame) != "active":
+                continue
+            if attack.definition.ground_only and not fighter.grounded:
+                continue
+            boxes = tuple(box.at(fighter.x, fighter.y, attack.facing) for box in attack.definition.hitboxes)
+            self.hitboxes.extend((index, box) for box in boxes)
+            for target, (hurtbox, shielded) in targets.items():
+                if target == index or target in attack.hit_targets:
+                    continue
+                if any(box.overlaps(hurtbox) for box in boxes):
+                    attack.hit_targets.add(target)
+                    facing = attack.facing
+                    if attack.definition.radial and hurtbox.center[0] != fighter.x:
+                        facing = 1 if hurtbox.center[0] > fighter.x else -1
+                    contacts.append(Contact(index, target, attack.definition.strike, facing, shielded,
+                                            hurtbox.center, True))
+        return contacts
+
+    def _move_projectiles(self, stage: Stage, targets: dict[int, tuple[Box, bool]]) -> list[Contact]:
+        contacts = []
+        surviving = []
+        for projectile in self.projectiles:
+            dx = projectile.definition.speed * projectile.facing
+            projectile.vertical_speed += projectile.definition.gravity
+            dy = projectile.vertical_speed
+            wall = projectile.stage_contact(stage, dx, dy)
+            potential = []
+            for index, (hurtbox, shielded) in targets.items():
+                if index == projectile.owner or index in projectile.hit_targets:
+                    continue
+                time = sweep_time(projectile.box, dx, dy, hurtbox)
+                if time is not None and (wall is None or time < wall):
+                    potential.append((time, index, shielded))
+            for time, target, shielded in sorted(potential):
+                point = (projectile.x + dx * time, projectile.y + dy * time)
+                contacts.append(Contact(projectile.owner, target, projectile.definition.strike, projectile.facing,
+                                        shielded, point, False))
+                projectile.hit_targets.add(target)
+                if not projectile.definition.piercing:
+                    break
+            if potential and not projectile.definition.piercing:
+                continue
+            if wall is not None:
+                self.effects.append(Effect("impact", projectile.x + dx * wall, projectile.y + dy * wall,
+                                           projectile.owner, 0.65))
+                continue
+            projectile.x, projectile.y = projectile.x + dx, projectile.y + dy
+            projectile.remaining -= 1
+            if projectile.remaining > 0 and not stage.outside_blast_zone(projectile.x, projectile.y):
+                surviving.append(projectile)
+        self.projectiles = surviving
+        return contacts
+
+    def _resolve(self, fighters: list[Fighter], contacts: list[Contact], tick: int,
+                 damage_multiplier: float, knockback_multiplier: float) -> None:
+        by_target: dict[int, list[Contact]] = {}
+        for contact in contacts:
+            by_target.setdefault(contact.target, []).append(contact)
+            if contact.melee:
+                attacker = fighters[contact.source].combat
+                attacker.hitlag = max(attacker.hitlag, contact.strike.hitlag if not contact.shielded else 3)
+
+        for index, hits in by_target.items():
+            target = fighters[index]
+            state = target.combat
+            if hits[0].shielded:
+                state.guard -= sum(hit.strike.damage for hit in hits) * 2.65 * damage_multiplier
+                state.guard_delay = 24
+                state.hitlag = max(state.hitlag, 3)
+                self.effects.append(Effect("block", *hits[0].position, index))
+                if state.guard <= 0:
+                    self._break_shield(index, target)
+                continue
+
+            barrier = state.barrier
+            if barrier:
+                # A barrier stops the first projectile to connect. Only regular shield drains guard.
+                absorbed = next((hit for hit in hits if not hit.melee), None)
+                if absorbed is not None:
+                    state.barrier = None
+                    state.barrier_ticks = 0
+                    self.effects.append(Effect("barrier_block", *absorbed.position, index, 1.5))
+                    hits = [hit for hit in hits if hit is not absorbed]
+                    if not hits:
+                        continue
+            for hit in hits:
+                damage = hit.strike.damage * damage_multiplier
+                if barrier and hit.melee:
+                    damage *= barrier.melee_damage
+                target.damage += damage
+                target.damage_received += damage
+                fighters[hit.source].damage_dealt += damage
+
+            def launch_power(hit: Contact) -> float:
+                strike = hit.strike
+                power = strike.base_knockback * (1 + target.damage * strike.scaling / 100)
+                return power * barrier.melee_knockback if barrier and hit.melee else power
+
+            hit = max(hits, key=lambda contact: (launch_power(contact), -contact.source))
+            power = launch_power(hit) / target.stats.weight * knockback_multiplier
+            angle = radians(hit.strike.angle)
+            target.horizontal_speed = cos(angle) * power * hit.facing
+            target.vertical_speed = -sin(angle) * power
+            if target.grounded and target.vertical_speed > 0:
+                target.vertical_speed *= -0.45  # Bounce grounded targets instead of burying them.
+            target.variable_jump = target.fast_falling = False
+            target.coyote_left = target.jump_buffer = target.land_ticks = 0
+            stun = max(impact.strike.hitstun for impact in hits) + min(42, round(power * 0.8))
+            state.enter(Action.HITSTUN, stun)
+            state.hitlag = max(state.hitlag, *(impact.strike.hitlag for impact in hits))
+            state.last_hitter, state.last_hit_tick = hit.source, tick
+            self.effects.append(Effect("hit", *hit.position, hit.source, min(2.5, 0.7 + power / 17)))
+
+    def _break_shield(self, index: int, fighter: Fighter) -> None:
+        fighter.combat.enter(Action.SHIELD_BREAK, BREAK_TICKS)
+        fighter.combat.guard = 0.0
+        fighter.combat.guard_delay = 26
+        fighter.vertical_speed = -8.5
+        fighter.variable_jump = False
+        self.effects.append(Effect("break", fighter.x, fighter.y - 34, index, 1.65))

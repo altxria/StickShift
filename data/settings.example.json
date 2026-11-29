@@ -1,0 +1,7 @@
+{
+  "resolution": [1280, 720],
+  "fullscreen": false,
+  "render_fps": 60,
+  "show_fps": false,
+  "show_hitboxes": false
+}

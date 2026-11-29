@@ -1,0 +1,26 @@
+{
+  "sprite_sheet": "../../assets/characters/fire/placeholder.png",
+  "frame_width": 64,
+  "frame_height": 72,
+  "scale": 1.0,
+  "animations": {
+    "idle": {"row": 0, "frames": 2, "fps": 3, "loop": true},
+    "run": {"row": 2, "column": 0, "frames": 6, "fps": 15, "loop": true},
+    "land": {
+      "frames": [[0, 504, 64, 72], [64, 504, 64, 72]],
+      "fps": 30,
+      "loop": false,
+      "anchor": [32, 72],
+      "offset": [0, 0],
+      "frame_overrides": {"1": {"offset": [0, -1]}}
+    },
+    "neutral_attack": {
+      "sprite_sheet": "../../assets/characters/fire/placeholder_combat.png",
+      "frame_width": 100,
+      "frame_height": 88,
+      "frames": 3,
+      "loop": false,
+      "phase_frames": {"startup": [0, 1], "active": [1, 1], "recovery": [2, 1]}
+    }
+  }
+}

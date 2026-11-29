@@ -1,0 +1,133 @@
+import asyncio
+from contextlib import AsyncExitStack
+import unittest
+
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from controls.state import Button, InputState
+from core.simulation import Simulation
+from multiplayer.client import OnlineSession
+from multiplayer.protocol import SERVER_LIMIT, client_message, decode, encode, input_fields, pack_snapshot, unpack_snapshot
+from multiplayer.server import MatchServer
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_snapshot_round_trip(self):
+        sim = Simulation()
+        sim.step((InputState(pressed=Button.ATTACK), InputState()))
+        snapshot = sim.snapshot()
+        message = decode(encode("state", data=pack_snapshot(snapshot)), SERVER_LIMIT)
+        self.assertEqual(unpack_snapshot(message["data"]), snapshot)
+
+    def test_rejects_invalid_payloads(self):
+        bad = ("{" * 2000, b"{}", encode("join", name="Friend", code=".."), encode("choose", character=[]),
+               encode("input", match=1, seq=1, held=1000000, pressed=0, released=0),
+               '{"v":true,"type":"start"}', encode("rules", stocks=0, seconds=0), encode("create", name="<user>"))
+        for raw in bad:
+            with self.subTest(raw=str(raw)[:70]), self.assertRaises(ValueError):
+                client_message(raw)
+
+
+class OnlineTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.stack = await self.enterAsyncContext(AsyncExitStack())
+        self.app = MatchServer()
+        self.server = await self.stack.enter_async_context(serve(self.app.connection, "127.0.0.1", 0, close_timeout=0.2))
+        self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}"
+        self.clock = asyncio.create_task(self.app.clock())
+        self.addAsyncCleanup(self.stop_clock)
+
+    async def stop_clock(self):
+        self.clock.cancel()
+        await asyncio.gather(self.clock, return_exceptions=True)
+
+    async def open(self):
+        return await self.stack.enter_async_context(connect(self.url, close_timeout=0.2))
+
+    async def next(self, socket, kind, condition=lambda _: True):
+        async with asyncio.timeout(5):
+            while True:
+                message = decode(await socket.recv(), SERVER_LIMIT)
+                if message["type"] == kind and condition(message):
+                    return message
+
+    async def room(self, count):
+        host = await self.open()
+        await host.send(encode("create", name="Host"))
+        identity = await self.next(host, "identity")
+        self.assertEqual(identity["player"], 0)
+        code = (await self.next(host, "lobby"))["code"]
+        clients = [host]
+        tokens = [identity["token"]]
+        for number in range(1, count):
+            guest = await self.open()
+            await guest.send(encode("join", name=f"Guest{number}", code=code))
+            identity = await self.next(guest, "identity")
+            self.assertEqual(identity["player"], number)
+            tokens.append(identity["token"])
+            clients.append(guest)
+        return clients, tokens
+
+    async def test_four_clients_get_same_state_and_host_rules(self):
+        clients, _ = await self.room(4)
+        host = clients[0]
+        await host.send(encode("start"))
+        self.assertIn("ready", (await self.next(host, "error"))["text"])
+        await host.send(encode("rules", stocks=2, seconds=60))
+        await clients[-1].send(encode("choose", character="fire"))
+        await self.next(host, "lobby", lambda m: m["stocks"] == 2 and m["players"][3]["character"] == "fire")
+        for socket in clients:
+            await socket.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda m: all(p["ready"] for p in m["players"]))
+        await host.send(encode("start"))
+        initial = await asyncio.gather(*(self.next(socket, "state") for socket in clients))
+        self.assertTrue(all(message == initial[0] for message in initial))
+        self.assertEqual([p["stocks"] for p in initial[0]["state"]["fighters"]], [2] * 4)
+        await clients[2].send(encode("input", match=1, seq=2, **input_fields(InputState(held=Button.LEFT))))
+        await clients[2].send(encode("input", match=1, seq=1, **input_fields(InputState(held=Button.RIGHT))))
+        moved = await self.next(host, "state", lambda m: m["ack"][2] == 2)
+        self.assertLess(moved["state"]["fighters"][2]["x"], initial[0]["state"]["fighters"][2]["x"])
+
+    async def test_disconnect_pauses_and_resume_then_rematch(self):
+        clients, tokens = await self.room(2)
+        host, guest = clients
+        await host.send(encode("rules", stocks=1, seconds=1))
+        await self.next(host, "lobby", lambda m: m["seconds"] == 1)
+        await host.send(encode("ready", ready=True))
+        await guest.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda m: all(p["ready"] for p in m["players"]))
+        await host.send(encode("start"))
+        await self.next(host, "state")
+        await guest.close()
+        await self.next(host, "lobby", lambda m: not m["players"][1]["connected"])
+        fresh = await self.open()
+        await fresh.send(encode("resume", token=tokens[1]))
+        self.assertEqual((await self.next(fresh, "identity"))["player"], 1)
+        ended = await self.next(fresh, "state", lambda m: m["state"]["result"] is not None)
+        self.assertEqual(ended["state"]["result"]["reason"], "time")
+        await host.send(encode("rematch"))
+        await fresh.send(encode("rematch"))
+        start = await self.next(fresh, "state", lambda m: m["match"] == 2)
+        self.assertIsNone(start["state"]["result"])
+
+    async def test_desktop_transport_can_create_and_ping_the_server(self):
+        from time import monotonic
+
+        client = OnlineSession()
+        self.addCleanup(client.close)
+        client.connect(self.url, "create", name="Desktop")
+        async with asyncio.timeout(3):
+            while not (client.lobby and client.rtt is not None):
+                client.poll(monotonic())
+                await asyncio.sleep(0.01)
+        self.assertEqual(client.lobby["players"][0]["name"], "Desktop")
+
+    async def test_rate_limit_disconnects_excess_messages(self):
+        socket = await self.open()
+        with self.assertRaises(ConnectionClosed):
+            for i in range(250):
+                await socket.send(encode("ping", id=i))
+            while True:
+                await asyncio.wait_for(socket.recv(), 2)
