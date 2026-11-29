@@ -183,7 +183,7 @@ class MatchServer:
             if (room.sim and not room.sim.result and room.connected
                     and message["match"] == room.match and message["seq"] > seat.seq):
                 state = unpack_input(message)
-                seat.input = InputState(state.held, state.pressed | seat.input.pressed, state.released | seat.input.released)
+                seat.input = state.with_pending(seat.input)
                 seat.seq, seat.last_input = message["seq"], now
             return
         if kind == "leave":

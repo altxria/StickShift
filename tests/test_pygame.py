@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pygame
 
-from controls.keyboard import Keyboard, load_bindings
-from controls.state import Button
+from controls.keyboard import FRAME_STEP_KEY, Keyboard, load_bindings, load_solo_binding
+from controls.state import Button, InputState
 from core.config import ASSET_DIR
 from core.game import Game
 from core.match import MatchRules
@@ -81,6 +81,19 @@ class PygameTests(unittest.TestCase):
         self.assertEqual(first[Button.RIGHT], pygame.K_d)
         self.assertEqual(second[Button.JUMP], pygame.K_UP)
 
+    def test_solo_and_shared_bindings_have_independent_overrides(self):
+        self.controls_path.write_text(
+            '{"player1": {"attack": "space", "special": "."}, "solo": {"item": "p", "attack": "f8"}}',
+            encoding="utf-8",
+        )
+        solo = load_solo_binding(self.controls_path)
+        shared = load_bindings(self.controls_path)[0]
+        self.assertEqual(solo[Button.GRAB], pygame.K_p)
+        self.assertEqual(solo[Button.ATTACK], pygame.K_COMMA)
+        self.assertEqual(shared[Button.GRAB], pygame.K_r)
+        self.assertEqual(shared[Button.ATTACK], pygame.K_SPACE)
+        self.assertEqual(shared[Button.SPECIAL], pygame.K_PERIOD)
+
     def test_canvas_letterboxes_and_interpolation_does_not_smear_resets(self):
         self.assertEqual(fit_view((1024, 768)), pygame.Rect(0, 96, 1024, 576))
         self.assertEqual(fit_view((1600, 720)), pygame.Rect(160, 0, 1280, 720))
@@ -107,11 +120,11 @@ class PygameTests(unittest.TestCase):
         self.assertCountEqual(keys, ITEMS.keys())
         pygame.font.init()
         self.addCleanup(ui.clear_text_cache)
-        screen = pygame.Surface((1280, 720))
+        screen = pygame.display.set_mode((1280, 720))
         session = SimpleNamespace(name="P1", lobby={}, status="", token="", leave=lambda: None)
         panel = LobbyPanel(session, MatchRules())
         panel.draw(screen, None, None, None)
-        panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (403, 514))
+        panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (327, 627))
         self.assertEqual(panel.page, "items")
         panel.draw(screen, None, None, None)
         panel.handle(key_event(pygame.KEYDOWN, pygame.K_TAB), (0, 0))
@@ -124,6 +137,55 @@ class PygameTests(unittest.TestCase):
         panel.draw(screen, None, None, None)
         panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (1135, 104))
         self.assertEqual(panel.page, "home")
+
+    def test_main_menu_can_reach_online_rooms_with_keyboard_and_mouse(self):
+        pygame.font.init()
+        self.addCleanup(ui.clear_text_cache)
+        screen = pygame.display.set_mode((1280, 720))
+        refresh = []
+        session = SimpleNamespace(name="P1", lobby={}, status="", token="", leave=lambda: None,
+                                  list_rooms=lambda: refresh.append(True))
+        panel = LobbyPanel(session, MatchRules())
+        panel.draw(screen, None, None, None)
+        for _ in range(3):
+            panel.handle(key_event(pygame.KEYDOWN, pygame.K_DOWN), (-1, -1))
+        panel.handle(key_event(pygame.KEYDOWN, pygame.K_RETURN), (-1, -1))
+        self.assertEqual(panel.page, "public")
+        self.assertEqual(refresh, [True])
+        panel.go_back()
+        panel.draw(screen, None, None, None)
+        panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (222, 473))
+        self.assertEqual(panel.page, "private")
+
+    def test_private_room_can_be_joined_and_readied_from_the_menu(self):
+        pygame.font.init()
+        self.addCleanup(ui.clear_text_cache)
+        screen = pygame.display.set_mode((1280, 720))
+        requests, sent = [], []
+        session = SimpleNamespace(name="Guest", lobby={}, status="", url="ws://test", player=1,
+                                  request=lambda kind, **fields: requests.append((kind, fields)),
+                                  send=lambda kind, **fields: sent.append((kind, fields)) or True)
+        panel = LobbyPanel(session, MatchRules())
+
+        def click(point):
+            panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), point)
+
+        panel.open("private")
+        panel.draw(screen, None, None, None)
+        click((180, 335))
+        panel.draw(screen, None, None, None)
+        click((180, 328))
+        panel.handle(pygame.event.Event(pygame.TEXTINPUT, text="pyr234"), (-1, -1))
+        click((180, 445))
+        self.assertEqual(requests, [("join", {"name": "Guest", "code": "PYR234", "visibility": "private"})])
+
+        session.lobby = {"visibility": "private", "code": "PYR234", "stocks": 3, "seconds": 180, "players": [
+            {"name": "Host", "character": "fire", "ready": True, "connected": True},
+            {"name": "Guest", "character": "water", "ready": False, "connected": True},
+        ]}
+        panel.draw(screen, None, None, None)
+        click((490, 611))
+        self.assertEqual(sent, [("ready", {"ready": True})])
 
     def test_audio_missing_assets_never_opens_the_mixer(self):
         with patch("pygame.mixer.init") as init:
@@ -174,6 +236,83 @@ class PygameTests(unittest.TestCase):
         fire, water = game.simulation.snapshot().fighters
         self.assertEqual((fire.attack_animation, water.attack_animation), ("up_special", "down_special"))
 
+    def test_solo_period_casts_neutral_and_directional_specials(self):
+        for keys, expected, facing in (((pygame.K_a,), "side_special", -1), ((pygame.K_d,), "side_special", 1),
+                                       ((pygame.K_w, pygame.K_a), "up_special", -1),
+                                       ((pygame.K_s,), "down_special", 1), ((), "neutral_special", 1)):
+            with self.subTest(keys=keys):
+                game = Game(self.settings_path, self.controls_path)
+                keyboard = Keyboard((load_solo_binding(self.controls_path),))
+                for key in (*keys, pygame.K_PERIOD):
+                    keyboard.handle_event(key_event(pygame.KEYDOWN, key))
+                keyboard.handle_event(key_event(pygame.KEYUP, pygame.K_PERIOD))
+                command, = keyboard.take_inputs()
+                game.simulation.step((command, InputState()))
+                pose = game.simulation.snapshot().fighters[0]
+                self.assertEqual((pose.attack_animation, pose.attack_facing), (expected, facing))
+                self.assertFalse(keyboard.take_inputs()[0].just_pressed(Button.SPECIAL))
+
+    def test_solo_attack_block_item_grab_and_awakening_use_requested_keys(self):
+        keyboard = Keyboard((load_solo_binding(self.controls_path),))
+        for key, button in ((pygame.K_COMMA, Button.ATTACK), (pygame.K_SLASH, Button.SHIELD), (pygame.K_k, Button.GRAB),
+                            (pygame.K_l, Button.FIGHTER_GRAB), (pygame.K_SEMICOLON, Button.AWAKEN),
+                            (pygame.K_RIGHT, Button.NONE), (pygame.K_g, Button.NONE)):
+            with self.subTest(key=key):
+                keyboard.handle_event(key_event(pygame.KEYDOWN, key))
+                self.assertEqual(keyboard.take_inputs()[0].pressed, button)
+                keyboard.handle_event(key_event(pygame.KEYUP, key))
+                self.assertEqual(keyboard.take_inputs()[0].released, button)
+
+    def test_solo_k_picks_up_and_throws_the_same_item(self):
+        sim = Game(self.settings_path, self.controls_path).simulation
+        keyboard = Keyboard((load_solo_binding(self.controls_path), {}))
+        fighter = sim.fighters[0]
+        sim.items.spawn("gravity_stone", fighter.x + 25, fighter.y - 28)
+        keyboard.handle_event(key_event(pygame.KEYDOWN, pygame.K_k))
+        sim.step(keyboard.take_inputs())
+        self.assertEqual(sim.items.inventory[0].held, "gravity_stone")
+        keyboard.handle_event(key_event(pygame.KEYUP, pygame.K_k))
+        keyboard.handle_event(key_event(pygame.KEYDOWN, pygame.K_k))
+        sim.step(keyboard.take_inputs())
+        self.assertEqual(sim.items.inventory[0].held, "")
+        self.assertEqual(sim.combat.projectiles[0].definition.payload, "gravity_stone")
+
+    def test_training_respects_the_solo_profile_preference(self):
+        for layout, expected in (("punctuation", "up_special"), ("classic", "")):
+            with self.subTest(layout=layout):
+                Settings(render_fps=0, solo_keyboard=layout).save(self.settings_path)
+                game = Game(self.settings_path, self.controls_path, start_in_menu=True)
+                frames = []
+
+                def flip():
+                    frames.append(game.simulation.snapshot())
+                    click = {1: (222, 361), 2: (1090, 575)}.get(len(frames))
+                    if click:
+                        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=click))
+                    elif len(frames) == 3:
+                        pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_w))
+                        pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_PERIOD))
+
+                with (patch("core.game.perf_counter_ns", side_effect=range(0, 100_000_000, 20_000_000)),
+                      patch("pygame.display.flip", side_effect=flip)):
+                    game.run(frame_limit=4)
+                self.assertTrue(game.simulation.rules.training)
+                self.assertEqual(frames[-1].fighters[0].attack_animation, expected)
+
+    def test_controls_menu_can_save_the_classic_layout(self):
+        Settings(render_fps=0).save(self.settings_path)
+        game = Game(self.settings_path, self.controls_path, start_in_menu=True)
+        points = iter(((116, 627), (1112, 194)))
+
+        def flip():
+            point = next(points, None)
+            if point:
+                pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point))
+
+        with patch("pygame.display.flip", side_effect=flip):
+            game.run(frame_limit=3)
+        self.assertEqual(Settings.load(self.settings_path).solo_keyboard, "classic")
+
     def test_local_four_player_selection_and_distinct_keyboard_bindings(self):
         Settings(render_fps=0).save(self.settings_path)
         game = Game(self.settings_path, self.controls_path, self.settings_path.with_name("match.json"))
@@ -187,7 +326,7 @@ class PygameTests(unittest.TestCase):
             if len(reported) == 1:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_F4))
             elif len(reported) == 2:
-                click(200, 220)  # Local match setup.
+                click(222, 305)  # Local match setup.
             elif len(reported) == 3:
                 click(355, 238)  # Four players, still in setup.
                 click(710, 575)  # Four stocks.
@@ -254,7 +393,7 @@ class PygameTests(unittest.TestCase):
 
         def flip():
             reported.append(game.simulation.snapshot())
-            points = {1: (210, 433), 2: (412, 391), 3: (1090, 575)}
+            points = {1: (222, 361), 2: (412, 391), 3: (1090, 575)}
             if len(reported) in points:
                 pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=points[len(reported)]))
             elif len(reported) == 4:
@@ -263,16 +402,18 @@ class PygameTests(unittest.TestCase):
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_ESCAPE))
             elif len(reported) == 6:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_PERIOD))
+            elif len(reported) == 7:
+                pygame.event.post(key_event(pygame.KEYDOWN, FRAME_STEP_KEY))
 
-        with (patch("core.game.perf_counter_ns", side_effect=range(0, 180_000_000, 20_000_000)),
+        with (patch("core.game.perf_counter_ns", side_effect=range(0, 200_000_000, 20_000_000)),
               patch("pygame.display.flip", side_effect=flip)):
-            game.run(frame_limit=8)
+            game.run(frame_limit=9)
 
         self.assertTrue(game.simulation.rules.training)
         self.assertEqual(reported[-1].fighters[1].damage, 25)
         self.assertEqual(reported[-1].fighters[1].x, reported[3].fighters[1].x)
         paused_at = reported[4].tick
-        self.assertEqual([snapshot.tick for snapshot in reported[5:]], [paused_at, paused_at + 1, paused_at + 1])
+        self.assertEqual([snapshot.tick for snapshot in reported[5:]], [paused_at, paused_at, paused_at + 1, paused_at + 1])
 
     def test_training_pause_can_spawn_any_category_and_charge_before_resuming(self):
         Settings(render_fps=0).save(self.settings_path)
@@ -281,7 +422,7 @@ class PygameTests(unittest.TestCase):
 
         def flip():
             states.append(game.simulation.snapshot())
-            click = {1: (210, 433), 2: (1090, 575), 4: (850, 325), 5: (455, 253),
+            click = {1: (222, 361), 2: (1090, 575), 4: (850, 325), 5: (455, 253),
                      6: (285, 323), 7: (850, 385)}.get(len(states))
             if click:
                 pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=click))
@@ -302,9 +443,11 @@ class PygameTests(unittest.TestCase):
 
         def flip():
             reported.append((game.simulation.stage.id, game.simulation.snapshot()))
-            click = {1: (188, 570), 2: (1090, 575)}.get(len(reported))
+            click = {1: (222, 249), 2: (1090, 575)}.get(len(reported))
             if click:
                 pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=click))
+            if len(reported) == 3:
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_PERIOD))
             if len(reported) == 4:
                 opponent = game.simulation.fighters[1]
                 opponent.stocks = 1
@@ -317,6 +460,7 @@ class PygameTests(unittest.TestCase):
               patch("pygame.display.flip", side_effect=flip)):
             game.run(frame_limit=6)
         self.assertLess(reported[3][1].fighters[1].x, reported[2][1].fighters[1].x)
+        self.assertEqual(reported[3][1].fighters[0].attack_animation, "neutral_special")
         self.assertEqual(reported[4][1].result.winner, 0)
         self.assertEqual(reported[5][0], "volcanic")
         self.assertEqual(reported[5][1].fighters[1].character_id, "earth")

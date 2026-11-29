@@ -6,10 +6,13 @@ import pygame
 
 from characters import DEFAULT_LINEUP, ROSTER
 from controls.cpu import DIFFICULTIES, DUMMY_MODES
+from controls.keyboard import FRAME_STEP_KEY, key_label
 from controls.state import Button
 from core.arcade import BOUTS, ArcadeRun
 from core.browser import IS_BROWSER
-from core.training import TrainingOptions
+from core.config import VIEW_SIZE
+from core.settings import DEFAULT_SOLO_KEYBOARD
+from core.training import DRILLS, TrainingOptions
 from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, ITEMS, RARITY_WEIGHTS
 from multiplayer.client import ONLINE_UNAVAILABLE
 from multiplayer.protocol import CODE
@@ -18,6 +21,7 @@ from rendering.item_guide import GUIDE, draw_guide
 from rendering.item_icons import item_icon
 from rendering.move_cards import draw_move_card
 from rendering.stage_art import paint_stage
+from rendering.title_art import paint_menu, paint_title
 from stages.catalog import STAGES
 
 PAGE_SIZE = 5
@@ -25,12 +29,10 @@ ROLES = {"fire": "Rushdown", "water": "Midrange", "earth": "Heavyweight", "air":
          "lightning": "Speed / combos", "ice": "Space control", "metal": "Ricochets / traps",
          "nature": "Spacing / snares", "shadow": "Cross-ups / stealth", "light": "Range / counters"}
 ITEM_PRESETS = {"Standard": RARITY_WEIGHTS, "More Shift Orbs": (42, 27, 15, 6, 10), "No Shift Orbs": (51, 30, 15, 4, 0)}
-HEADINGS = {"local": ("PLAY / VERSUS", "Local match"), "public": ("PLAY / ONLINE", "Public rooms"),
-            "private": ("PLAY / ONLINE", "Private rooms"), "private_create": ("ONLINE / PRIVATE", "Create a room"),
-            "private_join": ("ONLINE / PRIVATE", "Join a room"), "help": ("OPTIONS / INPUT", "Controls"),
-             "settings": ("OPTIONS / GAME", "Settings"), "training": ("PLAY / SOLO", "Training Lab"),
-             "items": ("REFERENCE / PICKUPS", "Item Guide"), "arcade": ("PLAY / SOLO", "Arcade"),
-             "moves": ("REFERENCE / FIGHTERS", "Move Cards")}
+HEADINGS = {"local": "Local match", "public": "Public rooms", "private": "Private rooms",
+            "private_create": "Create a room", "private_join": "Join a room", "help": "Controls",
+            "settings": "Settings", "training": "Training Lab", "items": "Item Guide", "arcade": "Arcade",
+            "moves": "Move Cards"}
 
 
 def next_timer(seconds: int) -> int:
@@ -48,7 +50,7 @@ def next_choice(keys, current, direction=1):
 
 class LobbyPanel:
     def __init__(self, session, rules, lineup=DEFAULT_LINEUP, *, settings=None, save_settings=None, quit_game=None,
-                 bindings=(), assets=None) -> None:
+                 bindings=(), solo_binding=None, assets=None) -> None:
         self.session = session
         self.name = session.name or "Player"
         self.code = ""
@@ -62,6 +64,7 @@ class LobbyPanel:
         self.save_settings = save_settings
         self.quit_game = quit_game
         self.bindings = bindings
+        self.solo_binding = solo_binding
         self.assets = assets
         self.dummy_damage = 0
         self.item_category = next(iter(GUIDE))
@@ -77,21 +80,23 @@ class LobbyPanel:
         self.selected = None  # A rectangle, not an index that shifts when the lobby updates.
         self.buttons = []
         self.previews = {}
-        self.dim = pygame.Surface((1280, 720), pygame.SRCALPHA)
-        self.dim.fill((24, 21, 19, 167))
+        self.title_art = None
+        self.menu_art = None
+        self.controls_tab = "Solo keyboard"
+        self.dim = ui.scrim(VIEW_SIZE, opacity=216)
 
     def label(self, value, x, y, **style) -> None:
         ui.text(self.surface, value, (x, y), **style)
 
     def section(self, value, x, y, width) -> None:
-        self.label(value, x, y, size=18, color=ui.MUTED, style="b")
-        pygame.draw.line(self.surface, ui.RULE, (x, y + 22), (x + width - 1, y + 22))
+        self.label(value, x, y, size=20, color=ui.MUTED, style="b")
+        ui.rule(self.surface, x, y + 22, width)
 
-    def button(self, x, y, width, label, callback, *, primary=False, height=40) -> None:
+    def button(self, x, y, width, label, callback, *, primary=False, height=40, leading=False, icon=None) -> None:
         rect = pygame.Rect(x, y, width, height)
         ui.button(self.surface, rect, label, primary=primary, active=callback is not None,
                   focus=callback is not None and self.selected == rect,
-                  hover=rect.collidepoint(self.mouse))
+                  hover=rect.collidepoint(self.mouse), leading=leading, icon=icon)
         if callback is not None:
             self.buttons.append((rect, callback))
 
@@ -100,11 +105,11 @@ class LobbyPanel:
         rect = pygame.Rect(x, y, width, 40)
         editing = self.focus == name
         focused = self.selected == rect or editing
-        pygame.draw.rect(self.surface, ui.WHITE, rect)
-        pygame.draw.rect(self.surface, ui.RUST if focused else ui.INK, rect, 2 if focused else 1)
+        pygame.draw.rect(self.surface, ui.PANEL, rect)
+        ui.rule(self.surface, x, rect.bottom - 1, rect.width, ui.GOLD if focused else ui.RULE, weight=2 if focused else 1)
         value = getattr(self, name)
         text = value + "|" if editing else value or placeholder
-        self.label(text, x + 12, rect.centery, align="midleft", size=23, color=ui.INK if value or editing else ui.MUTED,
+        self.label(text, x + 12, rect.centery, align="midleft", size=23, color=ui.WHITE if value or editing else ui.MUTED,
                    width=width - 24)
         self.buttons.append((rect, lambda: self.select(name)))
 
@@ -157,15 +162,19 @@ class LobbyPanel:
         self.surface = surface
         self.mouse = mouse
         self.buttons.clear()
-        surface.fill(ui.PAPER)
         lobby = self.session.lobby
+        home = not lobby and self.page == "home"
+        if not home:
+            if self.menu_art is None:
+                self.menu_art = paint_menu()
+            surface.blit(self.menu_art, (0, 0))
         if lobby:
-            self.header("PLAY / ONLINE", "Public lobby" if lobby.get("visibility") == "public" else "Private lobby")
+            self.header("Public lobby" if lobby.get("visibility") == "public" else "Private lobby")
             self.draw_room(lobby)
         elif self.page == "home":
             self.draw_home(resume_local)
         else:
-            self.header(*HEADINGS[self.page])
+            self.header(HEADINGS[self.page])
             if self.page == "local":
                 self.draw_local(start_local)
             elif self.page == "public":
@@ -185,66 +194,61 @@ class LobbyPanel:
             else:
                 self.draw_help()
             self.button(1084, 90, 124, "‹  Back", self.go_back)
-        self.footer()
+        self.footer(home=home)
 
-    def header(self, index, title) -> None:
-        pygame.draw.rect(self.surface, ui.INK, (0, 0, 1280, 53))
-        self.label("StickShift", 72, 25, size=32, color=ui.WHITE, style="bi", align="midleft")
-        self.label(index, 1208, 25, size=17, color=ui.GOLD, style="b", align="midright")
-        self.label(title, 70, 77, size=72, style="b")
-        pygame.draw.line(self.surface, ui.INK, (72, 153), (1208, 153), 2)
+    def header(self, title) -> None:
+        self.label("StickShift", 72, 40, size=30, style="bi", align="midleft")
+        self.label(title, 72, 78, size=68, style="bi")
+        ui.rule(self.surface, 72, 153, 1136)
 
-    def footer(self) -> None:
-        pygame.draw.rect(self.surface, ui.PAPER, (0, 651, 1280, 69))
-        pygame.draw.line(self.surface, ui.RULE, (72, 651), (1208, 651))
+    def footer(self, *, home=False) -> None:
+        if not home:
+            ui.rule(self.surface, 72, 651, 1136)
         status = self.session.status
         if status:
-            self.label(status, 72, 678, size=22, color=ui.RUST, style="b", align="midleft", width=780)
-        self.label("Arrows / Tab  ·  Move      Enter  ·  Select", 1208, 678, size=19, color=ui.MUTED, align="midright")
+            self.label(status, 72, 678, size=22, color=ui.GOLD, style="b", align="midleft", width=780)
+        self.label("Arrows or Tab to browse   •   Enter to select", 1208, 678, size=19,
+                   color=ui.MUTED, align="midright")
 
     def draw_home(self, resume_local) -> None:
-        pygame.draw.rect(self.surface, ui.INK, (608, 0, 672, 651))
-        pygame.draw.rect(self.surface, ui.RUST, (0, 0, 608, 8))
-        self.label("ELEMENTAL PLATFORM FIGHTER", 72, 43, size=19, color=ui.RUST, style="b")
-        self.label("StickShift", 67, 72, size=114, style="bi")
-        pygame.draw.line(self.surface, ui.INK, (72, 173), (554, 173), 2)
-        modes = (("Local match", "2–4 on one screen", lambda: self.open("local")),
-                 ("Public rooms", "Browse or host", lambda: self.open("public")),
-                 ("Private rooms", "Play with a code", lambda: self.open("private")),
-                 ("Training Lab", "Practice solo", lambda: self.open("training")))
-        for index, (label, detail, callback) in enumerate(modes):
-            rect = pygame.Rect(72, 194 + index * 70, 482, 60)
-            highlight = self.selected == rect or rect.collidepoint(self.mouse)
-            reverse = index == 0 or highlight
-            pygame.draw.rect(self.surface, ui.RUST if highlight else ui.INK if reverse else ui.WASH, rect)
-            foreground = ui.WHITE if reverse else ui.INK
-            self.label(f"0{index + 1}", 90, rect.centery, size=18, style="b", align="midleft",
-                       color=ui.GOLD if reverse else ui.MUTED)
-            self.label(label, 128, rect.centery, size=33, style="b", align="midleft", color=foreground)
-            self.label(detail, 509, rect.centery, size=19, align="midright", color=foreground)
-            self.label("›", 536, rect.centery, size=31, align="midright", color=foreground)
-            self.buttons.append((rect, callback))
-        self.button(72, 494, 125, "Controls", lambda: self.open("help"))
-        self.button(207, 494, 125, "Settings", lambda: self.open("settings"))
-        self.button(342, 494, 125, "Item Guide", lambda: self.open("items"))
-        if self.quit_game and not IS_BROWSER:
-            self.button(477, 494, 77, "Quit", self.quit_game)
+        if self.title_art is None:
+            self.title_art = paint_title(self.assets)
+        self.surface.blit(self.title_art, (0, 0))
+        self.label("StickShift", 72, 89, size=126, color=ui.WHITE, style="bi")
+        modes = (("Arcade", "arcade"), ("Local match", "local"), ("Training Lab", "training"),
+                 ("Public rooms", "public"), ("Private rooms", "private"))
+        for index, (label, page) in enumerate(modes):
+            rect = pygame.Rect(72, 224 + index * 56, 300, 50)
+            if index == 0 and self.selected is None:
+                self.selected = rect
+            self.home_link(rect, label, lambda name=page: self.open(name), main=True)
         if resume_local:
-            self.button(72, 605, 230, "Resume local match", resume_local)
+            self.home_link(pygame.Rect(72, 530, 230, 40), "Resume local match", resume_local)
         elif self.session.token and not self.session.transport:
-            self.button(72, 605, 230, "Resume online room",
-                        lambda: self.session.request("resume", token=self.session.token))
-        self.button(72, 547, 231, "Arcade · vs CPU  ›", lambda: self.open("arcade"), primary=True, height=48)
-        self.button(323, 547, 231, "Fighter Move Cards", lambda: self.open_card("home"), height=48)
+            self.home_link(pygame.Rect(72, 530, 230, 40), "Resume online room",
+                           lambda: self.session.request("resume", token=self.session.token))
 
-        self.label("FEATURED ARENA", 644, 43, size=18, color=ui.GOLD, style="b")
-        self.surface.blit(self.preview("battlefield", 594), (644, 72))
-        self.label("Elemental Battlefield", 644, 424, size=37, color=ui.WHITE, style="b")
-        self.label("THE ROSTER", 644, 490, size=18, color=ui.GOLD, style="b")
-        for index, character in enumerate(ROSTER.values()):
-            x = 644 + index * 60
-            self.tile(character, pygame.Rect(x, 517, 56, 64))
-            self.label(character.name, x + 28, 590, size=16, color=ui.WHITE, align="midtop", width=58)
+        links = (("Controls", lambda: self.open("help")), ("Settings", lambda: self.open("settings")),
+                 ("Item Guide", lambda: self.open("items")), ("Move Cards", lambda: self.open_card("home")))
+        if self.quit_game and not IS_BROWSER:
+            links += (("Quit", self.quit_game),)
+        x = 72
+        for label, callback in links:
+            width = ui.font(25).size(label)[0] + 16
+            self.home_link(pygame.Rect(x, 607, width, 40), label, callback)
+            x += width + 14
+
+    def home_link(self, rect, label, callback, *, main=False):
+        focused = self.selected == rect
+        highlighted = focused or rect.collidepoint(self.mouse)
+        color = ui.GOLD if highlighted else ui.WHITE if main else ui.MUTED
+        x, y = rect.x + (26 if main else 0), rect.centery
+        if focused and main:
+            ui.pointer(self.surface, rect.x, y)
+        if highlighted and not main:
+            ui.rule(self.surface, x, y + 13, ui.font(25).size(label)[0], color, weight=2)
+        self.label(label, x, y, size=43 if main else 25, style="b" if main else "", align="midleft", color=color)
+        self.buttons.append((rect, callback))
 
     def go_back(self) -> None:
         if self.page == "moves":
@@ -279,24 +283,23 @@ class LobbyPanel:
     def draw_arcade(self, start_arcade):
         run = ArcadeRun(self.arcade_fighter, self.arcade_level)
         character = run.lineup[0]
-        self.section("YOUR FIGHTER", 72, 183, 490)
-        pygame.draw.rect(self.surface, ui.WASH, (72, 218, 490, 100))
+        self.section("Your fighter", 72, 183, 490)
         self.tile(character, pygame.Rect(89, 228, 76, 80))
         self.label(character.name, 184, 239, size=36, style="b")
         self.label(ROLES[character.id], 185, 280, size=22, color=ui.MUTED)
         self.button(459, 248, 41, "‹", lambda: setattr(self, "arcade_fighter", next_choice(ROSTER, self.arcade_fighter, -1)))
         self.button(509, 248, 41, "›", lambda: setattr(self, "arcade_fighter", next_choice(ROSTER, self.arcade_fighter)))
-        self.section("CPU DIFFICULTY", 72, 345, 490)
+        self.section("Difficulty", 72, 345, 490)
         for index, key in enumerate(DIFFICULTIES):
             self.button(72 + index * 165, 385, 150, key, lambda level=key: setattr(self, "arcade_level", level), primary=key == self.arcade_level)
         self.label("Two stocks per fight. No items. Retry any round.", 72, 452, size=23, color=ui.MUTED)
         self.button(72, 490, 180, "View move card", lambda: self.open_card("arcade", character.id))
-        self.section("THE LADDER", 646, 183, 562)
+        self.section("The ladder", 646, 183, 562)
         for index, bout in enumerate(BOUTS):
             rival = ArcadeRun(self.arcade_fighter, self.arcade_level, index).lineup[1]
             y = 218 + index * 102
             self.surface.blit(self.preview(bout.arena, 148), (646, y))
-            self.label(f"0{index + 1}  /  {bout.name.upper()}", 815, y + 7, size=18, color=ui.RUST, style="b")
+            self.label(f"{index + 1}. {bout.name}", 815, y + 7, size=18, color=ui.GOLD, style="b")
             self.label(rival.name, 815, y + 26, size=32, style="b")
             self.label(STAGES[bout.arena].name, 815, y + 60, size=21, color=ui.MUTED)
         self.button(968, 555, 240, "Begin Arcade  ›", (lambda: start_arcade(run)) if start_arcade else None, primary=True)
@@ -307,7 +310,7 @@ class LobbyPanel:
 
     def draw_fighter_picker(self, index, label, y) -> None:
         character = self.local_lineup[index]
-        pygame.draw.rect(self.surface, ui.WASH, (72, y, 490, 62))
+        ui.rule(self.surface, 72, y + 61, 490)
         self.label(label, 86, y + 31, size=20, color=ui.MUTED, style="b", align="midleft")
         self.tile(character, pygame.Rect(159, y + 5, 52, 52))
         self.label(character.name, 227, y + 8, size=29, style="b")
@@ -317,7 +320,7 @@ class LobbyPanel:
         self.button(509, y + 11, 41, "›", lambda: self.cycle_fighter(index, 1))
 
     def draw_local(self, start_local) -> None:
-        self.section("FIGHTERS", 72, 183, 490)
+        self.section("Fighters", 72, 183, 490)
         for count in (2, 3, 4):
             self.button(72 + (count - 2) * 118, 218, 108, f"{count} players",
                         lambda n=count: setattr(self, "local_count", n), primary=count == self.local_count)
@@ -374,7 +377,7 @@ class LobbyPanel:
 
     def draw_stage(self, stage_id, hazards=False, change=None, toggle=None) -> None:
         stage = STAGES.get(stage_id, STAGES["battlefield"])
-        self.section("ARENA", 646, 183, 562)
+        self.section("Arena", 646, 183, 562)
         self.surface.blit(self.preview(stage.id, 480), (646, 218))
         if change:
             self.button(1142, 218, 66, "‹", lambda: change(-1))
@@ -387,7 +390,7 @@ class LobbyPanel:
             self.button(1066, 498, 142, f"Hazards: {'On' if hazards else 'Off'}", toggle)
 
     def online_fields(self) -> None:
-        self.field("name", "PLAYER NAME", 72, 218, 244, "Enter a name")
+        self.field("name", "Player name", 72, 218, 244, "Enter a name")
         if not self.session.url:
             self.label(ONLINE_UNAVAILABLE, 343, 230, color=ui.MUTED, size=20, width=520)
 
@@ -395,8 +398,8 @@ class LobbyPanel:
         self.online_fields()
         self.button(804, 218, 150, "Refresh", self.refresh_rooms)
         self.button(968, 218, 240, "Create public room", lambda: self.create_or_join("create", visibility="public"), primary=True)
-        self.section("ROOM", 72, 288, 1136)
-        for x, label in ((472, "PLAYERS"), (609, "STOCKS"), (746, "TIMER")):
+        self.section("Room", 72, 288, 1136)
+        for x, label in ((472, "Players"), (609, "Stocks"), (746, "Timer")):
             self.label(label, x, 288, size=18, color=ui.MUTED, style="b")
         rooms = self.session.public_rooms
         self.list_page = min(self.list_page, max(0, (len(rooms) - 1) // PAGE_SIZE))
@@ -406,8 +409,7 @@ class LobbyPanel:
             self.label("Create a room or refresh the list.", 72, 376, size=23, color=ui.MUTED)
         for index, room in enumerate(rooms[offset:offset + PAGE_SIZE]):
             y = 316 + index * 50
-            if index % 2 == 0:
-                pygame.draw.rect(self.surface, ui.WASH, (72, y, 1136, 48))
+            ui.rule(self.surface, 72, y + 48, 1136)
             self.label(f"{room['host']}'s room", 87, y + 24, style="b", align="midleft", width=366)
             count = f"{room['count']}/4" + (f" · {room['cpus']} CPU" if room.get("cpus") else "")
             for x, value in ((472, count), (609, str(room['stocks'])), (746, timer_label(room['seconds']))):
@@ -420,15 +422,14 @@ class LobbyPanel:
 
     def draw_private(self) -> None:
         if self.page == "private":
-            self.section("INVITE ONLY", 72, 183, 1136)
-            self.button(72, 232, 256, "Create private room", lambda: self.open("private_create"), primary=True, height=54)
-            self.label("Start a room and share the code with friends.", 356, 259, align="midleft")
-            self.button(72, 308, 256, "Join private room", lambda: self.open("private_join"), height=54)
-            self.label("Enter the six-character code from your host.", 356, 335, align="midleft")
+            self.button(72, 232, 256, "Create private room", lambda: self.open("private_create"), primary=True, height=54, leading=True)
+            self.label("Start a room and share the code with friends.", 356, 259, align="midleft", color=ui.MUTED)
+            self.button(72, 308, 256, "Join private room", lambda: self.open("private_join"), height=54, leading=True)
+            self.label("Enter the six-character code from your host.", 356, 335, align="midleft", color=ui.MUTED)
             return
         creating = self.page == "private_create"
         self.online_fields()
-        self.field("code", "ROOM CODE (OPTIONAL)" if creating else "ROOM CODE", 72, 308, 244,
+        self.field("code", "Room code (optional)" if creating else "Room code", 72, 308, 244,
                    "Generate a code" if creating else "Six-character code")
         self.label("Use six letters or digits 2–9. Private rooms aren't listed publicly.", 72, 369, size=23, color=ui.MUTED)
         self.button(72, 425, 244, "Create room  ›" if creating else "Join room  ›",
@@ -438,11 +439,11 @@ class LobbyPanel:
         players = lobby["players"]
         host = self.session.player == 0
         player = players[self.session.player]
-        self.section("PLAYERS", 72, 183, 490)
-        self.label(f"ROOM CODE   {lobby['code']}", 562, 183, size=18, color=ui.RUST, style="b", align="topright")
+        self.section("Players", 72, 183, 490)
+        self.label(f"Room code   {lobby['code']}", 562, 183, size=20, color=ui.GOLD, style="b", align="topright")
         for index in range(4):
             y = 218 + 53 * index
-            pygame.draw.rect(self.surface, ui.WASH, (72, y, 490, 47))
+            ui.rule(self.surface, 72, y + 46, 490)
             self.label(f"P{index + 1}", 84, y + 24, size=18, color=ui.MUTED, align="midleft")
             if index >= len(players):
                 self.label("Open slot", 171, y + 24, size=22, color=ui.MUTED, align="midleft")
@@ -470,7 +471,7 @@ class LobbyPanel:
             self.label(member["name"], 171, y + 6, size=24, style="b", width=242)
             self.label(f"{character.name}  ·  {role}" if role else character.name, 171, y + 27, size=18, color=ui.MUTED)
             self.label(state, 548, y + 24, size=20, style="b", align="midright",
-                       color=ui.GREEN if state == "Ready" else ui.RUST if state == "Offline" else ui.MUTED)
+                       color=ui.GREEN if state == "Ready" else ui.ALERT if state == "Offline" else ui.MUTED)
 
         def change_stage(direction):
             rules(stage=next_choice(STAGES, lobby.get("stage", "battlefield"), direction), hazards=False)
@@ -481,7 +482,7 @@ class LobbyPanel:
 
         self.draw_stage(lobby.get("stage", "battlefield"), lobby.get("hazards", False), change_stage if host else None,
                         (lambda: rules(stage=lobby.get("stage"), hazards=not lobby.get("hazards", False))) if host else None)
-        self.section("YOUR FIGHTER", 72, 443, 490)
+        self.section("Your fighter", 72, 443, 490)
         for index, (key, character) in enumerate(ROSTER.items()):
             self.button(72 + index % 5 * 96, 478 + index // 5 * 47, 89, character.name,
                         lambda k=key: self.room_action("choose", character=k), primary=player["character"] == key)
@@ -505,52 +506,117 @@ class LobbyPanel:
         self.open(page)
 
     def draw_help(self) -> None:
-        self.section("KEYBOARD", 72, 183, 690)
+        tabs = ("Solo keyboard", "Shared keyboard", "Gamepad")
+        for i, tab in enumerate(tabs):
+            self.button(72 + i * 190, 173, 176, tab,
+                        lambda name=tab: setattr(self, "controls_tab", name), primary=self.controls_tab == tab)
+        if self.controls_tab == "Solo keyboard":
+            self.draw_solo_controls()
+        elif self.controls_tab == "Gamepad":
+            self.draw_pad_controls()
+        else:
+            self.draw_shared_controls()
+
+    def active_solo_binding(self):
+        classic = self.settings and self.settings.solo_keyboard == "classic"
+        return (self.bindings[0] if self.bindings else None) if classic else self.solo_binding
+
+    def draw_solo_controls(self):
+        selected = self.settings.solo_keyboard if self.settings else DEFAULT_SOLO_KEYBOARD
+        can_save = self.settings and self.save_settings
+        for x, name, layout in ((869, "Punctuation", DEFAULT_SOLO_KEYBOARD), (1038, "Classic layout", "classic")):
+            self.button(x, 173, 160, name, (lambda value=layout: self.change_settings(solo_keyboard=value)) if can_save else None,
+                        primary=layout == selected)
+        self.label("Used in Arcade, Training Lab, online matches, and when P1 is the only local keyboard player.",
+                   72, 231, size=22, color=ui.MUTED)
+        self.section("Movement", 72, 279, 480)
+        self.section("Combat", 626, 279, 582)
+        binding = self.active_solo_binding()
+        if not binding:
+            return
+
+        def row(label, actions, x, y, *, strong=False):
+            end = x
+            for action in actions:
+                end = ui.keycap(self.surface, key_label(binding[action], arrows=True), end, y, strong=strong)
+            self.label(label, max(end + 10, x + 131), y + 15, size=23, align="midleft")
+
+        same_up = binding[Button.JUMP] == binding[Button.UP]
+        movement = [((Button.LEFT, Button.RIGHT), "Move"), ((Button.JUMP,), "Jump / aim up" if same_up else "Jump"),
+                    ((Button.DOWN,), "Drop / fast-fall / aim down")]
+        if not same_up:
+            movement.append(((Button.UP,), "Aim up"))
+        for i, (actions, label) in enumerate(movement):
+            row(label, actions, 72, 319 + i * 47)
+
+        combat = ((Button.ATTACK, "Basic attack"), (Button.SPECIAL, "Special"), (Button.SHIELD, "Block / dodge"),
+                  (Button.GRAB, "Pick up, use or throw item"), (Button.FIGHTER_GRAB, "Grab fighter"),
+                  (Button.AWAKEN, "Awakening"))
+        for i, (action, label) in enumerate(combat):
+            row(label, (action,), 626, 319 + i * 47, strong=i < 3)
+
+        self.label("Hold a direction and press Special to change the move.", 72, 532, size=22, color=ui.MUTED)
+        row("Up + Special recovers offstage", (Button.UP, Button.SPECIAL), 72, 570)
+
+    def draw_shared_controls(self):
         columns = (334, 470, 606, 742)
         for index, x in enumerate(columns):
-            self.label("P1 / ONLINE" if not index else f"P{index + 1}", x, 218, size=18, style="b", align="midright")
+            self.label(f"P{index + 1}", x, 241, size=18, style="b", align="midright")
         actions = (("Move", (Button.LEFT, Button.RIGHT)), ("Jump", (Button.JUMP,)), ("Aim up", (Button.UP,)),
                    ("Down / drop", (Button.DOWN,)), ("Attack", (Button.ATTACK,)), ("Special", (Button.SPECIAL,)),
-                   ("Shield / dodge", (Button.SHIELD,)), ("Pick up / use item", (Button.GRAB,)), ("Awakening", (Button.AWAKEN,)))
+                   ("Shield / dodge", (Button.SHIELD,)), ("Pick up / use item", (Button.GRAB,)), ("Awakening", (Button.AWAKEN,)),
+                   ("Grab fighter", (Button.FIGHTER_GRAB,)))
         for row, (label, inputs) in enumerate(actions):
-            y = 239 + row * 41
-            if not row % 2:
-                pygame.draw.rect(self.surface, ui.WASH, (72, y, 690, 39))
-            self.label(label, 86, y + 20, size=22, align="midleft")
+            y = 257 + row * 36
+            ui.rule(self.surface, 72, y + 34, 690)
+            self.label(label, 72, y + 20, size=22, align="midleft")
             for x, binding in zip(columns, self.bindings):
-                key = " / ".join(pygame.key.name(binding[item]).upper() for item in inputs)
+                key = " / ".join(key_label(binding[item]) for item in inputs)
                 self.label(key, x, y + 20, size=21, style="b", align="midright", width=120)
-        self.section("QUICK TIPS", 820, 183, 388)
+        self.section("Quick tips", 820, 238, 388)
         for index, (title, detail, second) in enumerate((
             ("Recover offstage", "Aim in to catch the ledge. Tap in to climb.", "Jump from the ledge, or tap Down to drop."),
             ("Parry", "Tap Shield just before impact.", "Hold it to block normally."),
-            ("Gamepad", "Stick / D-pad: aim and move. A: jump.", "X/B: attack/special · LB: shield · Y/RB: item/ult."),
+            ("Grab and throw", "Grab beats shield. Tap a direction to throw.", "The defender can tap Jump to escape a slow throw."),
         )):
-            y = 226 + 101 * index
+            y = 277 + 101 * index
             self.label(title, 820, y, size=28, style="b")
             self.label(detail, 820, y + 32, size=21, color=ui.MUTED)
             self.label(second, 820, y + 54, size=21, color=ui.MUTED)
 
+    def draw_pad_controls(self):
+        self.section("In a match", 72, 244, 515)
+        self.section("Joining a local match", 650, 244, 558)
+        commands = (("Stick / D-pad", "Move or aim special"), ("A", "Jump / double jump"), ("X", "Attack"),
+                    ("B", "Special"), ("LB", "Shield / dodge"), ("LT", "Grab fighter"),
+                    ("Y", "Pick up or use item"), ("RB", "Awakening"))
+        for i, (key, label) in enumerate(commands):
+            ui.keycap(self.surface, key, 72, 281 + i * 42, strong=i in (1, 2, 3))
+            self.label(label, 237, 296 + i * 42, size=23, align="midleft")
+        for i, line in enumerate(("Press any button to claim P1.", "Extra players press Start on the local setup screen.",
+                                  "Press Back / View to free your slot.", "In menus: A selects, B goes back.")):
+            self.label(line, 650, 286 + i * 46, size=24, color=ui.MUTED)
+
     def draw_settings(self) -> None:
         config = self.settings
-        self.section("PRESENTATION", 72, 183, 335)
+        self.section("Presentation", 72, 183, 335)
         for index, (field, label) in enumerate((("dynamic_camera", "Camera tracking"), ("particles", "Particles"),
                                                 ("screen_shake", "Screen shake"), ("show_fps", "FPS counter"),
                                                 ("show_hitboxes", "Collision overlay"))):
             value = getattr(config, field)
             self.button(72, 218 + index * 54, 335, f"{label}  ·  {'On' if value else 'Off'}",
-                        lambda key=field: self.change_settings(**{key: not getattr(self.settings, key)}), primary=value)
-        self.section("DISPLAY", 457, 183, 335)
+                         lambda key=field: self.change_settings(**{key: not getattr(self.settings, key)}), primary=value, leading=True)
+        self.section("Display", 457, 183, 335)
         if IS_BROWSER:
             self.label("The game fits your browser window.", 457, 228, size=21, color=ui.MUTED)
         else:
             resolutions = ((960, 540), (1280, 720), (1600, 900), (1920, 1080))
             size = next((r for r in resolutions if r > config.resolution), resolutions[0])
             self.button(457, 218, 335, f"Resolution  ·  {config.resolution[0]} × {config.resolution[1]}",
-                        lambda: self.change_settings(resolution=size))
+                         lambda: self.change_settings(resolution=size), leading=True)
             self.button(457, 272, 335, f"Fullscreen  ·  {'On' if config.fullscreen else 'Off'}",
-                        lambda: self.change_settings(fullscreen=not self.settings.fullscreen), primary=config.fullscreen)
-        self.section("AUDIO", 842, 183, 366)
+                         lambda: self.change_settings(fullscreen=not self.settings.fullscreen), primary=config.fullscreen, leading=True)
+        self.section("Audio", 842, 183, 366)
         for index, (field, label) in enumerate((("master_volume", "Master"), ("music_volume", "Music"),
                                                 ("effects_volume", "Effects"))):
             value = getattr(config, field)
@@ -560,7 +626,7 @@ class LobbyPanel:
             self.label(f"{value}%", 1019, y + 20, align="center", style="b", size=22)
             self.button(1046, y, 45, "+", (lambda key=field: self.adjust_volume(key, 5)) if value < 100 else None)
             pygame.draw.rect(self.surface, ui.RULE, (1104, y + 18, 104, 4))
-            pygame.draw.rect(self.surface, ui.RUST, (1104, y + 18, round(104 * value / 100), 4))
+            pygame.draw.rect(self.surface, ui.GOLD, (1104, y + 18, round(104 * value / 100), 4))
         self.label("Changes save automatically. Collision overlay uses a fixed camera.", 72, 560, color=ui.MUTED, size=21)
 
     def adjust_volume(self, key, delta) -> None:
@@ -570,7 +636,7 @@ class LobbyPanel:
         self.settings = self.save_settings(replace(self.settings, **fields))
 
     def draw_training(self, start_training) -> None:
-        self.section("PRACTICE SETUP", 72, 183, 490)
+        self.section("Practice setup", 72, 183, 490)
         for index, label in enumerate(("P1", "DUMMY")):
             self.draw_fighter_picker(index, label, 218 + index * 70)
         self.label("Starting damage", 72, 391, style="b", align="midleft")
@@ -581,6 +647,11 @@ class LobbyPanel:
         self.button(72, 491, 280, f"Start charged: {'Yes' if self.training.start_charged else 'No'}",
                     lambda: setattr(self.training, "start_charged", not self.training.start_charged))
         self.label("Unlimited stocks. Pause to spawn an item or charge up.", 72, 551, color=ui.MUTED, size=22)
+        binding = self.active_solo_binding()
+        if binding:
+            up, special = key_label(binding[Button.UP]), key_label(binding[Button.SPECIAL])
+            self.label(f"Solo keyboard: [{special}] for specials, [{up}] + [{special}] to recover.",
+                       72, 580, color=ui.MUTED, size=19)
         self.draw_stage("battlefield")
         self.button(968, 555, 240, "Start training  ›",
                     lambda: start_training(tuple(self.local_lineup[:2]), self.dummy_damage), primary=True)
@@ -601,13 +672,12 @@ class LobbyPanel:
         if training:
             self.draw_lab_pause(resume, restart, back, frame_step, spawn_item, charge, recovery)
             return
-        pygame.draw.rect(surface, ui.PAPER, (412, 186, 456, 382))
-        pygame.draw.rect(surface, ui.RUST, (412, 186, 456, 6))
-        self.label("LOCAL MATCH", 448, 217, size=18, color=ui.RUST, style="b")
-        self.label("Paused", 446, 241, size=65, style="b")
-        self.button(448, 317, 384, "Resume  ·  Esc", resume, primary=True)
-        self.button(448, 371, 384, "Restart match", restart)
-        self.button(448, 425, 384, "Return to menu", back)
+        self.label("Local match", 448, 212, size=21, color=ui.MUTED, style="b")
+        self.label("Paused", 446, 237, size=72, style="bi")
+        ui.rule(surface, 448, 306, 384)
+        self.button(428, 317, 404, "Resume  ·  Esc", resume, primary=True, leading=True)
+        self.button(428, 371, 404, "Restart match", restart, leading=True)
+        self.button(428, 425, 404, "Return to menu", back, leading=True)
 
     def show_lab_picker(self, show):
         self.lab_picker = show
@@ -615,10 +685,9 @@ class LobbyPanel:
         self.buttons.clear()
 
     def draw_lab_pause(self, resume, restart, back, frame_step, spawn_item, charge, recovery):
-        pygame.draw.rect(self.surface, ui.PAPER, (166, 112, 948, 507))
-        pygame.draw.rect(self.surface, ui.RUST, (166, 112, 948, 6))
-        self.label("TRAINING LAB", 200, 140, size=19, color=ui.RUST, style="b")
-        self.label("Spawn an item" if self.lab_picker else "Paused", 197, 165, size=59, style="b")
+        self.label("Training Lab", 200, 135, size=21, color=ui.MUTED, style="b")
+        self.label("Spawn an item" if self.lab_picker else "Paused", 197, 161, size=64, style="bi")
+        ui.rule(self.surface, 200, 222, 879)
         if self.lab_picker:
             self.button(925, 159, 154, "‹ Back", lambda: self.show_lab_picker(False))
             for i, category in enumerate(GUIDE):
@@ -626,21 +695,28 @@ class LobbyPanel:
                             primary=self.item_category == category)
             for i, key in enumerate(GUIDE[self.item_category]):
                 x, y = 200 + i % 3 * 295, 297 + i // 3 * 63
-                self.button(x, y, 283, ("       " + ITEMS[key].name),
-                            (lambda item=key: self.spawn_and_return(spawn_item, item)) if spawn_item else None, height=52)
-                self.surface.blit(item_icon(key, 31), (x + 10, y + 10))
+                self.button(x, y, 283, ITEMS[key].name,
+                            (lambda item=key: self.spawn_and_return(spawn_item, item)) if spawn_item else None,
+                            height=52, icon=item_icon(key, 31))
+                ui.rule(self.surface, x, y + 52, 283)
             self.label("Select a pickup to drop it near P1. Resume to collect or attack it.", 201, 566, size=22, color=ui.MUTED)
         else:
-            self.button(200, 250, 412, "Resume  ·  Esc", resume, primary=True)
-            self.button(200, 308, 412, "Reset positions and damage", restart)
-            self.button(200, 366, 412, "Advance one frame  ·  .", frame_step)
-            self.button(200, 424, 412, "Return to menu", back)
-            self.button(669, 250, 410, f"Dummy: {self.training.dummy}", self.cycle_dummy)
-            self.button(669, 308, 410, "Spawn an item  ›", lambda: self.show_lab_picker(True))
-            self.button(669, 366, 410, "Charge Awakening", charge)
-            self.button(669, 424, 410, "Set up recovery drill", recovery)
-            self.label(self.lab_status or "Item and charge controls work while paused.", 669, 485, size=21,
-                       color=ui.GREEN if self.lab_status else ui.MUTED, width=410)
+            self.button(200, 250, 412, "Resume  ·  Esc", resume, primary=True, leading=True)
+            self.button(200, 308, 412, "Reset positions and damage", restart, leading=True)
+            self.button(200, 366, 412, f"Advance one frame  ·  {key_label(FRAME_STEP_KEY)}", frame_step, leading=True)
+            self.button(200, 424, 412, "Return to menu", back, leading=True)
+            self.button(669, 250, 410, f"Dummy: {self.training.dummy}", self.cycle_dummy, leading=True)
+            self.button(669, 308, 410, "Spawn an item  ›", lambda: self.show_lab_picker(True), leading=True)
+            self.button(669, 366, 410, "Charge Awakening", charge, leading=True)
+            self.button(669, 424, 205, f"Drill: {self.training.drill}", self.cycle_drill, leading=True)
+            self.button(885, 424, 194, "Set up drill", recovery, leading=True)
+            ui.rule(self.surface, 200, 485, 879)
+            self.label(self.lab_status or DRILLS[self.training.drill], 220, 505, size=22,
+                       color=ui.GREEN if self.lab_status else ui.MUTED, width=859)
+
+    def cycle_drill(self):
+        self.training.drill = next_choice(DRILLS, self.training.drill)
+        self.lab_status = ""
 
     def spawn_and_return(self, spawn, key):
         self.lab_status = f"Dropped: {ITEMS[key].name}" if spawn(key) else "Couldn't spawn that item."

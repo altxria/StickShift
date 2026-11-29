@@ -63,6 +63,40 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual(fire.damage, 14)
         self.assertIn("armor", {event.kind for event in sim.snapshot().effects})
 
+    def test_eruption_and_quake_punish_space_outside_the_initial_hit(self):
+        for character in (FIRE, EARTH):
+            with self.subTest(character=character.id):
+                sim = Simulation(lineup=(character, WATER))
+                sim.fighters[0].x, sim.fighters[1].x = 550, 680
+                tick(sim, left=special(Button.DOWN))
+                tick(sim, character.attacks["down_special"].startup)
+                self.assertEqual(sim.fighters[1].damage, 0)
+                tick(sim, 16)
+                self.assertEqual(sim.fighters[1].damage, 12)
+
+    def test_ice_down_special_leaves_a_frost_trap_for_a_late_approach(self):
+        sim = Simulation(lineup=(ICE, WATER))
+        ice, water = sim.fighters
+        ice.x, water.x = 550, 840
+        tick(sim, left=special(Button.DOWN))
+        tick(sim, 55)
+        self.assertEqual(water.damage, 0)
+        water.x = 658
+        tick(sim)
+        self.assertEqual(water.damage, 8)
+        self.assertGreater(water.combat.frost_ticks, 0)
+
+    def test_up_special_pressed_in_a_short_hitstun_is_consumed_once(self):
+        sim = Simulation()
+        fire = sim.fighters[0]
+        fire.x, fire.y, fire.grounded, fire.vertical_speed = 165, 716, False, 12
+        fire.combat.enter(Action.HITSTUN, 4)
+        tick(sim, left=special(Button.UP | Button.RIGHT))
+        self.assertEqual(fire.combat.action, Action.HITSTUN)
+        tick(sim, 9)
+        self.assertFalse(fire.combat.recovery_available)
+        self.assertLess(fire.vertical_speed, 0)
+
     def test_air_down_special_holds_height_briefly(self):
         sim = Simulation(lineup=(AIR, FIRE))
         air = sim.fighters[0]

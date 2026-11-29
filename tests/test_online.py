@@ -15,6 +15,16 @@ from multiplayer.server import MatchServer
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_queued_special_keeps_its_aim_until_consumed(self):
+        tap = InputState(held=Button.UP | Button.SPECIAL | Button.LEFT, pressed=Button.SPECIAL)
+        move = InputState(held=Button.RIGHT)
+        queued = move.with_pending(tap)
+        self.assertTrue(queued.is_held(Button.UP))
+        self.assertTrue(queued.just_pressed(Button.SPECIAL))
+        self.assertEqual(queued.horizontal, -1)
+        fresh = InputState(held=Button.DOWN, pressed=Button.SPECIAL)
+        self.assertEqual(fresh.with_pending(queued), fresh)
+
     def test_unconfigured_browser_room_actions_report_unavailable_instead_of_requesting_an_endpoint(self):
         with patch("multiplayer.client.configured_url", return_value=""), patch("multiplayer.client.stored", return_value="old-server"):
             client = OnlineSession()

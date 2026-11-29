@@ -1,4 +1,17 @@
 {
+  "solo": {
+    "left": "a",
+    "right": "d",
+    "up": "w",
+    "down": "s",
+    "jump": "w",
+    "attack": ",",
+    "special": ".",
+    "shield": "/",
+    "item": "k",
+    "fighter_grab": "l",
+    "awaken": ";"
+  },
   "player1": {
     "left": "a",
     "right": "d",
@@ -8,7 +21,8 @@
     "attack": "f",
     "special": "g",
     "shield": "h",
-    "grab": "r"
+    "item": "r",
+    "fighter_grab": "e"
   },
   "player2": {
     "left": "left",
@@ -19,6 +33,7 @@
     "attack": "j",
     "special": "k",
     "shield": "l",
-    "grab": "u"
+    "item": "u",
+    "fighter_grab": "i"
   }
 }

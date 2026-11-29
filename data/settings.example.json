@@ -9,5 +9,6 @@
   "screen_shake": true,
   "master_volume": 85,
   "music_volume": 65,
-  "effects_volume": 85
+  "effects_volume": 85,
+  "solo_keyboard": "punctuation"
 }

@@ -27,7 +27,6 @@ from rendering.stage_art import PALETTES, paint_stage, paint_vent
 from stages.base import Stage
 
 PAPER = (231, 243, 242)
-PANEL = (12, 25, 40)
 INK = (9, 19, 31)
 HURTBOX_COLOR = (96, 247, 174)
 HITBOX_COLOR = (255, 100, 126)
@@ -375,13 +374,13 @@ class Renderer:
             self.go_ticks = current.tick + count
         if label and not current.result:
             rect = pygame.Rect(566, 272, 148, 102)
-            draw.rect(self.canvas, ui.RUST if not count else ui.INK, rect)
-            draw.rect(self.canvas, ui.GOLD, (566, 272, 148, 4))
-            ui.text(self.canvas, label, rect.center, size=91, style="bi", color=ui.WHITE, align="center")
+            draw.rect(self.canvas, ui.PANEL, rect)
+            ui.rule(self.canvas, 616, rect.bottom - 2, 48, ui.GOLD, weight=2)
+            ui.text(self.canvas, label, rect.center, size=91, style="bi", color=ui.GOLD if not count else ui.WHITE, align="center")
         if network_status:
             label = ui.lettering(network_status, 20, ui.WHITE, width=800)
             rect = label.get_rect(midtop=(640, 82))
-            draw.rect(self.canvas, ui.INK, rect.inflate(20, 10))
+            draw.rect(self.canvas, ui.PANEL, rect.inflate(20, 10))
             self.canvas.blit(label, rect)
 
         if not current.result and not current.countdown_ticks:
@@ -390,7 +389,7 @@ class Renderer:
         if fps is not None:
             value = round(fps)
             if self._fps_badge is None or value != self._fps_value:
-                self._fps_badge = self.fonts[22].render(f"{value} FPS", True, PAPER, PANEL)
+                self._fps_badge = self.fonts[22].render(f"{value} FPS", True, ui.WHITE, ui.PANEL)
                 self._fps_value = value
             window_pos = self._fps_badge.get_rect(topright=(1232, 111))
             self.canvas.blit(self._fps_badge, window_pos)
@@ -406,10 +405,10 @@ class Renderer:
         if not casts:
             return
         names = "  /  ".join(AWAKENINGS[self.lineup[i].id] for i in sorted(casts))
-        text = ui.lettering(names.upper(), 24, ui.WHITE, "b", 710)
+        text = ui.lettering(names, 24, ui.GOLD, "b", 710)
         bounds = text.get_rect(midtop=(640, 110 if network_status else 82)).inflate(32, 8)
-        draw.rect(self.canvas, ui.INK, bounds)
-        draw.rect(self.canvas, ui.GOLD, (bounds.x, bounds.bottom - 2, bounds.width, 2))
+        draw.rect(self.canvas, ui.PANEL, bounds)
+        ui.rule(self.canvas, bounds.x, bounds.bottom - 2, bounds.width, ui.GOLD)
         self.canvas.blit(text, text.get_rect(center=bounds.center))
 
     def present(self, window: pygame.Surface) -> None:
@@ -422,5 +421,5 @@ class Renderer:
             pygame.transform.smoothscale(self.canvas, viewport.size, self.scaled)
             output = self.scaled
         if viewport.size != window.get_size():
-            window.fill(INK)
+            window.fill(ui.INK)
         window.blit(output, viewport)

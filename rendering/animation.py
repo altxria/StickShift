@@ -11,7 +11,7 @@ from rendering.spritesheet import Clip, SpriteFrame
 FALLBACKS = {
     "walk": ("run",), "run": ("walk",), "fast_fall": ("fall", "jump"), "fall": ("jump",),
     "hurt": ("knockback",), "knockback": ("hurt",), "shield_break": ("hurt",),
-    "grab": ("attack",), "throw": ("attack",),
+    "grab": ("attack",), "grab_hold": ("grab",), "grabbed": ("hurt",), "throw": ("attack",),
     "neutral_attack": ("attack",), "side_attack": ("attack", "neutral_attack"),
     "up_attack": ("attack",), "down_attack": ("attack",),
     "dash_attack": ("side_attack", "attack"), "neutral_air": ("attack",),

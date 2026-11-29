@@ -71,12 +71,12 @@ def draw_guide(surface, category):
         "Chaos": "Some items activate on pickup, while others must be thrown, used, or broken.",
     }
     ui.text(surface, tips[category], (72, 239), size=22, color=ui.MUTED)
-    pygame.draw.line(surface, ui.RULE, (72, 265), (1208, 265))
+    ui.rule(surface, 72, 265, 1136)
     for index, (key, description) in enumerate(GUIDE[category].items()):
         x = 72 + index % 2 * 576
         y = 279 + index // 2 * 59
         item = ITEMS[key]
-        pygame.draw.rect(surface, ui.WASH, (x, y, 560, 54))
+        ui.rule(surface, x, y + 53, 560)
         surface.blit(item_icon(key, 46), (x + 5, y + 4))
         ui.text(surface, item.name, (x + 61, y + 6), size=25, style="b", width=320)
         detail = ""
@@ -85,29 +85,25 @@ def draw_guide(surface, category):
         elif item.ticks:
             detail = f" · {round(item.ticks / SIMULATION_HZ, 1):g}s"
         action = f"{ACTIONS[item.kind]}{detail}"
-        badge = ui.lettering(RARITY_NAMES[item.rarity], 15, RARITY[item.rarity], "b")
-        bounds = badge.get_rect(topright=(x + 545, y + 9))
-        pygame.draw.rect(surface, ui.INK, bounds.inflate(10, 5))
-        surface.blit(badge, bounds)
+        ui.text(surface, RARITY_NAMES[item.rarity], (x + 551, y + 9), size=16, color=RARITY[item.rarity],
+                style="b", align="topright")
         ui.text(surface, description, (x + 61, y + 34), size=19, color=ui.MUTED, width=356)
         ui.text(surface, action, (x + 551, y + 35), size=14, style="b", color=ui.MUTED, align="topright")
 
 
 def draw_shift_guide(surface):
-    pygame.draw.rect(surface, ui.INK, (72, 245, 387, 380))
     surface.blit(item_icon("shift", 108), (212, 267))
-    ui.text(surface, "SHIFT ORB", (265, 394), size=37, style="b", color=ui.WHITE, align="midtop")
-    ui.text(surface, "LEGENDARY DROP", (265, 436), size=18, style="b", color=ui.GOLD, align="midtop")
-    pygame.draw.line(surface, ui.MUTED, (96, 474), (435, 474))
+    ui.text(surface, "Shift Orb", (265, 394), size=42, style="bi", align="midtop")
+    ui.text(surface, "Legendary drop", (265, 436), size=20, style="b", color=ui.GOLD, align="midtop")
+    ui.rule(surface, 96, 474, 339)
     for i, message in enumerate(("Hit the floating orb four times.", "The last hit earns the charge.",
                                  "Use Awakening while you have it.", "An unused charge is lost on a KO.")):
         ui.text(surface, message, (265, 492 + i * 27), size=22, color=ui.WHITE, align="midtop")
-    ui.text(surface, "ELEMENTAL AWAKENINGS", (491, 249), size=19, color=ui.MUTED, style="b")
-    pygame.draw.line(surface, ui.RULE, (491, 275), (1208, 275))
+    ui.text(surface, "Elemental Awakenings", (491, 249), size=21, color=ui.MUTED, style="b")
+    ui.rule(surface, 491, 275, 717)
     for i, character in enumerate(ROSTER.values()):
         x, y = 491 + (i % 2) * 364, 291 + (i // 2) * 64
-        pygame.draw.rect(surface, ui.WASH, (x, y, 353, 54))
-        pygame.draw.rect(surface, ui.INK, (x, y, 6, 54))
-        pygame.draw.rect(surface, character.color, (x + 1, y + 2, 4, 50))
-        ui.text(surface, character.name.upper(), (x + 17, y + 8), size=15, color=ui.MUTED, style="b")
+        ui.rule(surface, x, y + 54, 353)
+        pygame.draw.circle(surface, character.color, (x + 5, y + 15), 3)
+        ui.text(surface, character.name, (x + 17, y + 8), size=17, color=ui.MUTED, style="b")
         ui.text(surface, AWAKENINGS[character.id], (x + 17, y + 26), size=25, style="b")

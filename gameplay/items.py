@@ -89,6 +89,7 @@ class Area:
     size: float
     facing: int = 1
     hits: set[int] = field(default_factory=set)
+    strike: Strike | None = None
 
 
 @dataclass
@@ -112,6 +113,7 @@ class Items:
         self.item_set = rules.item_set
         self.random = Random(rules.item_seed)
         self.inventory = [Inventory() for _ in range(players)]
+        self.awakening_hits = [0] * players
         self.pickups: list[Pickup] = []
         self.areas: list[Area] = []
         self.events = []
@@ -142,11 +144,12 @@ class Items:
         self.pickups.append(pickup)
         return pickup
 
-    def area(self, kind, owner, x, y, delay, duration, size, facing=1, *, shared_hits=None):
+    def area(self, kind, owner, x, y, delay, duration, size, facing=1, *, shared_hits=None, strike=None):
         if len(self.areas) < MAX_AREAS:
             zone = Area(kind, owner, x, y, self.tick + delay, self.tick + delay + duration, size, facing)
             if shared_hits is not None:
                 zone.hits = shared_hits
+            zone.strike = strike
             self.areas.append(zone)
 
     def has(self, index, key):
@@ -347,8 +350,10 @@ class Items:
             if key != "gravity_stone":
                 self.area("burst", index, x, y, 36 if key == "vortex" else 165, 6, 115)
         elif key in ("inferno", "time_bomb", "meteor", "mine", "vines"):
-            self.area(key, index, x, y, 32 if key == "meteor" else 16 if key == "mine" else 0,
-                      135 if key in ("mine", "vines") else 7, 111 if key == "meteor" else 88 if key != "mine" else 63)
+            self.area(key, index, x, y, 32 if key == "meteor" else 11 if key == "mine" else 0,
+                      190 if key == "mine" else 135 if key == "vines" else 7,
+                      111 if key == "meteor" else 88 if key != "mine" else 74,
+                      strike=projectile.definition.strike if key == "mine" else None)
 
     def choose_attack(self, index, fighter, key, awaken, special):
         inv = self.inventory[index]
@@ -377,7 +382,8 @@ class Items:
             if inv.charges <= 0:
                 inv.held = ""
 
-    def activate(self, index, fighter, move, stage, fighters, active):
+    def activate(self, index, fighter, attack, stage, fighters, active):
+        move = attack.definition
         name, x, y = move.behavior, fighter.x, fighter.y
         if name == "awakening":
             self.awaken(index, fighter, stage, fighters, active)
@@ -385,22 +391,52 @@ class Items:
             anchors = [(edge, p.y) for p in stage.platforms for edge in (p.x, p.right)
                        if (edge - x) * fighter.facing >= -20]
             point = min(anchors, key=lambda p: hypot(p[0] - x, p[1] - y), default=None)
-            if point and hypot(point[0] - x, point[1] - y) < 235:
+            if point and hypot(point[0] - x, point[1] - y) < 275:
                 fighter.horizontal_speed = max(-12, min(12, (point[0] - x) / 8))
-                fighter.vertical_speed = min(-4, (point[1] - y) / 9 - 4)
+                fighter.vertical_speed = min(fighter.vertical_speed, -7, (point[1] - y) / 9 - 5)
         elif name in ("storm", "snare", "lens"):
             opponents = [fighters[i] for i in active if i != index and (fighters[i].x - x) * fighter.facing >= -25]
             target = min(opponents, key=lambda f: hypot(f.x - x, f.y - y), default=None)
             in_range = target is not None and hypot(target.x - x, target.y - y) <= 330
             mark_x, mark_y = (target.x, target.y) if in_range else (x + 140 * fighter.facing, y)
-            self.area(name, index, mark_x, mark_y - 40, 21 if name == "storm" else 12,
-                      8 if name != "snare" else 95, 40 if name != "lens" else 57)
+            self.area(name, index, mark_x, mark_y - 40, 14 if name == "storm" else 9,
+                      9 if name != "snare" else 125, 63 if name == "storm" else 67 if name == "snare" else 57,
+                      strike=move.strike if name != "lens" else None, shared_hits=attack.hit_targets)
+            if name == "storm":
+                self.area(name, index, mark_x + fighter.facing * 109, mark_y - 40, 24, 8, 53,
+                          strike=move.strike, shared_hits=attack.hit_targets)
         elif name == "reflect":
-            self.buff(index, "mirror", 26)
+            self.buff(index, "mirror", 42)
+        elif name == "fade":
+            self.buff(index, "phantom", 176)
+        elif name == "water_stall" and not fighter.grounded:
+            fighter.vertical_speed = min(fighter.vertical_speed, -3)
+            fighter.fast_falling = False
+        elif name in ("embers", "faultline", "frost_patch", "wake", "downdraft"):
+            self.kit_area(name, index, fighter, attack, stage)
         elif name == "vanish":
             self.buff(index, "phantom", 95)
         elif name == "gust":
             self.area("gust", index, x + 96 * fighter.facing, y - 33, 0, 13, 106, fighter.facing)
+
+    def kit_area(self, name, index, fighter, attack, stage):
+        x, y, facing = fighter.x, fighter.y, attack.facing
+        hits = attack.hit_targets
+        if name == "wake":
+            self.area(name, index, x - facing * 17, y + 16, 4, 14, 50, strike=Strike(8, 6, 1, 80, 8, 4), shared_hits=hits)
+        elif name == "downdraft":
+            self.area(name, index, x, y + 55, 5, 15, 72, strike=attack.definition.strike, shared_hits=hits)
+        else:
+            support = next((p for p in stage.platforms if p.y == y and p.x <= x <= p.right), None)
+            if not support:
+                return
+            steps = ((facing * 107, 74, 112, 8, Strike(8, 6, .9, 68, 12, 4, frost_ticks=90)),) if name == "frost_patch" else (
+                (-124, 50, 9, 6, Strike(12, 8.4, 1.35, 66, 11, 4)),
+                (124, 50, 9, 6, Strike(12, 8.4, 1.35, 66, 11, 4)))
+            for offset, radius, duration, delay, strike in steps:
+                mark = max(support.x + 10, min(support.right - 10, x + offset))
+                self.area(name, index, mark, y - (20 if name != "frost_patch" else 10), delay, duration, radius,
+                          strike=strike, shared_hits=hits)
 
     def awaken(self, index, fighter, stage, fighters, active):
         key, x, y, facing = fighter.character.id, fighter.x, fighter.y - 31, fighter.facing
@@ -460,7 +496,7 @@ class Items:
                     continue
             if key in ("portal", "invert", "platform", "clone", "clock"):
                 continue
-            strike = AWAKENING_HITS.get(key)
+            strike = area.strike or AWAKENING_HITS.get(key)
             if strike is None:
                 strike = BURST if key in ("inferno", "meteor", "time_bomb", "bomb_blast", "burst") else PELLET
                 strike = replace(strike, angle=46, frost_ticks=55 if key in ("vines", "snare") else 0, pull=key == "lens")
@@ -471,13 +507,16 @@ class Items:
                 near_y = min(box.y + box.height, max(y, box.y))
                 if key in ("storm", "lightning", "earth", "metal", "nature", "meteor"):
                     inside = abs(near_x - x) <= radius and abs(near_y - y) <= radius * 1.8
+                elif key in ("frost_patch", "faultline"):
+                    inside = abs(near_x - x) <= radius and abs(near_y - y) <= 26
                 else:
                     inside = hypot(near_x - x, near_y - y) <= radius
                 if inside:
                     area.hits.add(index)
                     facing = area.facing if key in ("water", "metal", "light") else 1 if box.center[0] > x else -1
                     source = area.owner if area.owner >= 0 else index
-                    contacts.append(Contact(source, index, strike, facing, shielded, box.center, False, area=key in AWAKENINGS))
+                    contacts.append(Contact(source, index, strike, facing, shielded, box.center, False,
+                                            area=key in AWAKENINGS or area.strike is not None, awakening=key in AWAKENINGS))
                     if key == "mine":
                         area.end = self.tick + 1
                         break

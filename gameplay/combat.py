@@ -6,6 +6,7 @@ from math import cos, radians, sin
 from controls.state import Button, InputState
 from gameplay.attacks import Action, AttackAction, Strike
 from gameplay.fighter import Fighter
+from gameplay.grapples import Grapples, WHIFF_END
 from gameplay.hitboxes import Box, sweep_time
 from gameplay.ledge import tick_ledge, try_grab
 from gameplay.physics import move_body
@@ -15,7 +16,8 @@ from stages.base import Stage
 DODGE_TICKS = 17
 BREAK_TICKS = 65
 PARRY_WINDOW = 2
-TIMED = {Action.DODGE, Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG, Action.LEDGE_HANG, Action.LEDGE_CLIMB}
+TIMED = {Action.DODGE, Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG, Action.LEDGE_HANG,
+         Action.LEDGE_CLIMB, Action.GRAB, Action.THROW}
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,7 @@ class Contact:
     position: tuple[float, float]
     melee: bool
     area: bool = False
+    awakening: bool = False
 
 
 def dodge_invincible(fighter: Fighter) -> bool:
@@ -83,6 +86,7 @@ class Combat:
         self.hitboxes: list[tuple[int, Box]] = []
         self.effects: list[Effect] = []
         self.items = None
+        self.grapples = Grapples()
 
     def step(self, fighters: list[Fighter], inputs: tuple[InputState, ...], active: list[int], stage: Stage,
              tick: int, damage_multiplier: float, knockback_multiplier: float) -> None:
@@ -90,10 +94,16 @@ class Combat:
         self.hitboxes.clear()
         if self.items:
             inputs, stage = self.items.prepare(self, fighters, inputs, active, stage, tick)
+        locked, throws = self.grapples.update(fighters, inputs, active) if self.grapples.holds else (set(), [])
         frozen = {i for i in active if fighters[i].combat.hitlag > 0 or fighters[i].combat.freeze_ticks > 0}
         for index in active:
             fighter = fighters[index]
             state = fighter.combat
+            state.grab_immunity = max(0, state.grab_immunity - 1)
+            if not fighter.grounded and inputs[index].is_held(Button.UP) and inputs[index].just_pressed(Button.SPECIAL):
+                state.recovery_buffer = 14
+            else:
+                state.recovery_buffer = max(0, state.recovery_buffer - 1)
             state.frost_ticks = max(0, state.frost_ticks - 1)
             state.frost_immunity = max(0, state.frost_immunity - 1)
             state.freeze_ticks = max(0, state.freeze_ticks - 1)
@@ -105,12 +115,12 @@ class Combat:
                     state.barrier = None
             if index in frozen:
                 state.hitlag = max(0, state.hitlag - 1)
-            else:
+            elif index not in locked:
                 self._move_fighter(index, fighter, inputs[index], stage, fighters, active)
 
         for index in active:
             state = fighters[index].combat
-            if index not in frozen and state.action in TIMED:
+            if index not in frozen and index not in locked and state.action in TIMED:
                 state.remaining = max(0, state.remaining - 1)
 
         # Snapshot defenses for this tick before applying any hit, including trades.
@@ -123,6 +133,11 @@ class Combat:
         contacts.extend(self._move_projectiles(stage, targets, fighters, active))
         if self.items:
             contacts.extend(self.items.area_contacts(fighters, active, targets, self.hitboxes, self.projectiles))
+        if any(fighters[i].combat.action == Action.GRAB for i in active):
+            blocked = locked | {contact.target for contact in contacts}
+            for index, x, y in self.grapples.catch(fighters, inputs, active, frozen, stage, blocked):
+                self.effects.append(Effect("grab", x, y, index))
+        contacts.extend(throws)
 
         self._resolve(fighters, contacts, tick, damage_multiplier, knockback_multiplier)
         if self.items:
@@ -139,6 +154,8 @@ class Combat:
             state.enter(Action.READY)
         if state.attack and state.attack.frame == state.attack.definition.total_frames - 1:
             state.enter(Action.READY)
+        if state.action == Action.READY and state.recovery_buffer and not fighter.grounded and state.recovery_available:
+            controls = InputState(controls.held | Button.UP, controls.pressed | Button.SPECIAL, controls.released)
         shield_held = controls.is_held(Button.SHIELD)
         if state.action == Action.SHIELD and (not shield_held or not fighter.grounded):
             state.enter(Action.READY)
@@ -156,6 +173,11 @@ class Combat:
                 fighter.vertical_speed = vertical * 7.0
                 fighter.variable_jump = False
                 self.effects.append(Effect("dodge", fighter.x, fighter.y - 22, index))
+        if state.action in (Action.READY, Action.SHIELD) and fighter.grounded and controls.just_pressed(Button.FIGHTER_GRAB):
+            fighter.facing = controls.horizontal or fighter.facing
+            fighter.invincibility_ticks = 0
+            state.enter(Action.GRAB, WHIFF_END)
+            self.effects.append(Effect("attack", fighter.x, fighter.y - 30, index))
         if state.action == Action.READY:
             if shield_held and fighter.grounded:
                 state.enter(Action.SHIELD)
@@ -174,6 +196,11 @@ class Combat:
                         fighter.facing = facing
                     state.enter(Action.ATTACK)
                     state.attack = AttackAction(definition, facing, controls.horizontal)
+                    if definition.recovery_move:
+                        state.recovery_buffer = 0
+                        if not fighter.grounded:
+                            fighter.vertical_speed = min(fighter.vertical_speed, 1.0)
+                            fighter.fast_falling = False
                     if self.items:
                         self.items.commit_attack(index, definition, special)
                     fighter.invincibility_ticks = 0  # Spawn protection ends when you attack.
@@ -204,15 +231,26 @@ class Combat:
                     direction = attack.direction if burst.steerable else attack.facing
                     if burst.blink:
                         dx, dy = burst.blink
+                        dx *= direction
+                        edge = stage.main
+                        margin = fighter.stats.half_width + 1
+                        if move.recovery_move and fighter.y + dy > edge.y:
+                            if fighter.x <= edge.x - margin and dx > 0:
+                                dx = min(dx, edge.x - margin - fighter.x)
+                            elif fighter.x >= edge.right + margin and dx < 0:
+                                dx = max(dx, edge.right + margin - fighter.x)
                         self.effects.append(Effect("blink", fighter.x, fighter.y - 33, index))
-                        warp = move_body(fighter.x, fighter.y, dx * direction, dy, fighter.stats.half_width,
+                        warp = move_body(fighter.x, fighter.y, dx, dy, fighter.stats.half_width,
                                          fighter.stats.body_height, stage.platforms)
                         fighter.x, fighter.y = warp.x, warp.y
                         fighter.grounded = warp.support is not None
                     if burst.x is not None:
                         fighter.horizontal_speed = burst.x * direction
                     if burst.y is not None:
-                        fighter.vertical_speed = burst.y
+                        edge = stage.main
+                        deep = move.recovery_move and fighter.y > edge.y + 80
+                        boost = 1 + min(.32, (fighter.y - edge.y - 80) / 520) if deep else 1
+                        fighter.vertical_speed = burst.y * boost
                         fighter.variable_jump = fighter.fast_falling = False
                         fighter.coyote_left = 0
                     if move.recovery_move:
@@ -220,6 +258,9 @@ class Combat:
                 elif move.phase(attack.frame) == "recovery":
                     drag = min(0.78, burst.recovery_drag) if fighter.grounded else burst.recovery_drag
                     fighter.horizontal_speed *= drag
+                if burst.steer and not fighter.grounded and controls.horizontal:
+                    cap = max(fighter.stats.air_speed * 1.3, abs(fighter.horizontal_speed))
+                    fighter.horizontal_speed = max(-cap, min(cap, fighter.horizontal_speed + burst.steer * controls.horizontal))
             elif attack.frame == 0 and move.impulse:
                 fighter.horizontal_speed = move.impulse * attack.facing
             elif fighter.grounded:
@@ -228,14 +269,14 @@ class Combat:
             fighter.horizontal_speed = fighter.horizontal_speed * 0.966 + controls.horizontal * 0.14
         elif state.action == Action.DODGE:
             fighter.horizontal_speed *= 0.91
-        elif state.action in (Action.SHIELD_BREAK, Action.LANDING_LAG):
+        elif state.action in (Action.SHIELD_BREAK, Action.LANDING_LAG, Action.GRAB, Action.THROW):
             fighter.horizontal_speed *= 0.8
 
         was_grounded = fighter.grounded
         fighter.move(controls, stage, locked=state.action != Action.READY, gravity_scale=gravity_scale)
         edge = stage.main
         if (not fighter.grounded and not fighter.ledge_used and (fighter.x < edge.x or fighter.x > edge.right)
-                and edge.y + 6 <= fighter.y <= edge.y + 58):
+                and edge.y + 3 <= fighter.y <= edge.y + 83):
             occupied = {fighters[i].ledge_side for i in active if i != index and fighters[i].combat.action in (Action.LEDGE_HANG, Action.LEDGE_CLIMB)}
             if try_grab(fighter, controls, edge, occupied):
                 self.effects.append(Effect("land_dust", fighter.x, edge.y + 2, index))
@@ -257,7 +298,7 @@ class Combat:
         if move.ground_only and not fighter.grounded:
             return
         if self.items and move.behavior:
-            self.items.activate(index, fighter, move, stage, fighters, active)
+            self.items.activate(index, fighter, attack, stage, fighters, active)
         cue = ("special" if move.animation.endswith("special") else "air_attack" if move.animation.endswith("air")
                else "heavy" if move.startup >= 8 or move.strike.damage >= 12 else "attack")
         if move.behavior != "awakening" and not move.projectile:
@@ -437,6 +478,8 @@ class Combat:
                     if not hits:
                         continue
             for hit in hits:
+                if self.items and hit.awakening:
+                    self.items.awakening_hits[hit.source] += 1
                 damage = hit.strike.damage * damage_multiplier
                 if self.items:
                     damage *= (1.36 if self.items.has(hit.source, "berserker") else 1) * (1.28 if self.items.has(index, "berserker") else 1)

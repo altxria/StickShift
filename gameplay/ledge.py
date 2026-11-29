@@ -11,15 +11,16 @@ GRAB_PROTECTION = 14
 
 def try_grab(fighter, controls, main, occupied):
     state = fighter.combat
-    recovering = state.attack is not None and state.attack.definition.recovery_move
-    if (fighter.grounded or fighter.ledge_used or fighter.vertical_speed < -5
+    recovering = (state.attack is not None and state.attack.definition.recovery_move
+                  and state.attack.frame > state.attack.definition.startup)
+    if (fighter.grounded or fighter.ledge_used or fighter.vertical_speed < -8
             or (state.action != Action.READY and not recovering) or controls.just_pressed(Button.DOWN)):
         return False
     side = -1 if fighter.x < main.x else 1 if fighter.x > main.right else 0
     if not side or side in occupied or controls.horizontal != -side:
         return False
     edge = main.x if side < 0 else main.right
-    if abs(fighter.x - edge) > fighter.stats.half_width + 22 or not main.y + 6 <= fighter.y <= main.y + 58:
+    if abs(fighter.x - edge) > fighter.stats.half_width + 31 or not main.y + 3 <= fighter.y <= main.y + 83:
         return False
     fighter.ledge_side = side
     fighter.ledge_used = True

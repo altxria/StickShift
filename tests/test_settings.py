@@ -19,9 +19,14 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(Settings.load(self.path), Settings())
 
     def test_settings_round_trip(self):
-        settings = Settings((1600, 900), fullscreen=True, render_fps=0, show_fps=True, screen_shake=False)
+        settings = Settings((1600, 900), fullscreen=True, render_fps=0, show_fps=True, screen_shake=False, solo_keyboard="classic")
         settings.save(self.path)
         self.assertEqual(Settings.load(self.path), settings)
+
+    def test_legacy_arrow_layout_uses_the_new_solo_defaults(self):
+        self.path.parent.mkdir()
+        self.path.write_text('{"solo_keyboard": "split", "show_hitboxes": true}', encoding="utf-8")
+        self.assertEqual(Settings.load(self.path), Settings(solo_keyboard="punctuation", show_hitboxes=True))
 
     def test_invalid_fields_do_not_discard_valid_ones(self):
         self.path.parent.mkdir()

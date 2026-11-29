@@ -22,12 +22,27 @@ def draw_item(surface, pose, lineup, tick, clone=None):
     if kind in AWAKENINGS:
         draw_awakening(surface, pose, lineup[pose.owner].color, tick)
         return
-    color = RARITY[2]
+    kit = ("storm", "snare", "mine", "wake", "embers", "faultline", "frost_patch", "downdraft")
+    color = lineup[pose.owner].color if kind in kit else RARITY[2]
     if kind == "platform":
         draw.rect(surface, ui.INK, (x - r, y, r * 2, 14))
         draw.line(surface, RARITY[0], (x - r, y), (x + r, y), 3)
     elif kind == "clone" and clone:
         clone(surface, (x, y))
+    elif kind in ("embers", "faultline", "frost_patch", "mine", "snare"):
+        rect = pygame.Rect(x - r, y - 12, 2 * r, 23)
+        line_width = 1 if pose.warning else 3
+        draw.ellipse(surface, color, rect, line_width)
+        if not pose.warning:
+            for i in (-2, -1, 0, 1, 2):
+                sx = x + round(i * r / 3)
+                sy = y - (8 + (tick + i * 5) % 17)
+                draw.line(surface, color, (sx - 4, y + 5), (sx + 2, sy), line_width)
+    elif kind in ("wake", "downdraft"):
+        for i in range(4):
+            span = r - i * (r // 5)
+            cy = y + i * 11 if kind == "downdraft" else y - i * 11
+            draw.arc(surface, color, (x - span, cy - 15, span * 2, 30), .1 + i * .25, 3.3 + i * .25, 2 if pose.warning else 4)
     elif kind in ("storm", "meteor"):
         box = pygame.Rect(x - r, y - round(r * 1.8), r * 2, round(r * 3.6))
         draw.rect(surface, color, box, 1 if pose.warning else 5)

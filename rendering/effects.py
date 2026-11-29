@@ -208,8 +208,9 @@ class Effects:
                 continue
             character = lineup[effect.player]
             tint = character.color
-            if effect.kind in ("parry", "frost", "vent_hit", "armor"):
-                tint = {"parry": WHITE, "frost": (180, 224, 255), "vent_hit": EMBER, "armor": (233, 195, 127)}[effect.kind]
+            if effect.kind in ("parry", "frost", "vent_hit", "armor", "grab"):
+                tint = {"parry": WHITE, "frost": (180, 224, 255), "vent_hit": EMBER,
+                        "armor": (233, 195, 127), "grab": (255, 201, 113)}[effect.kind]
             color = tuple(round(value * (1 - 0.64 * progress)) for value in tint)
             x, y = effect.x, effect.y
             if effect.kind == "ko":

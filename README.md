@@ -27,10 +27,18 @@ Use the mouse, arrows, or **Tab** to navigate the menus and **Enter** to select.
 - **Arcade:** Pick any fighter and **Rookie**, **Standard**, or **Expert**. The three-fight ladder has two stocks per fight, no items, and a 2:30 timer. Win to unlock the next fight in the run; a loss or draw lets you retry. The final win clears the run.
 - **Local match:** Click a slot label (**P2**, **P3**, or **P4**) to toggle it between human and CPU. Use **CPU difficulty** to adjust the bots' reaction speed and aggression. This works with items and mixed human/CPU lineups.
 - **Online rooms:** The host can use **+ Add CPU**, choose each CPU's fighter and difficulty, or remove a CPU to free a slot. A room can start with one human and one CPU or mix up to four fighters. Only humans need to ready up or vote for a rematch.
-- **Training Lab:** Choose both fighters, the dummy's starting damage, and a reaction: **Idle**, **Shield after hit**, **Jump after hit**, **Recover**, or **Sparring CPU**. While paused, spawn any of the 37 items, charge your Awakening, change the dummy's behavior, or select **Set up recovery drill** to start below the ledge. Each setup alternates sides. Press **.** to advance one frame while paused. **Start charged** restores your charge on reset.
+- **Training Lab:** Choose both fighters, the dummy's starting damage, and a reaction. While paused, spawn any item, charge your Awakening, or choose **Recovery**, **Edgeguard**, or **Awakening** and select **Set up drill**. Recovery and Edgeguard alternate sides when repeated. Edgeguard uses a recovering CPU, and the drill banner shows the outcome. **F8** advances one frame; **Start charged** restores your charge on reset.
 - **Fighter Move Cards:** Browse each fighter's four specials, startup frames, a follow-up to try, a recovery tip, and their Awakening. Open the cards from the main menu, local setup, or Arcade.
 
-| Action | P1 · Fire | P2 · Water |
+### Solo keyboard: WASD + punctuation
+
+**A / D** move, **W** jumps, and **S** drops or fast-falls. **`,`** is basic attack, **`.`** is special, and **`/`** blocks or dodges. Press **`.`** on its own for a neutral special, or with **A / D**, **W**, or **S** for a side, up, or down special. **K** picks up, uses, or throws items, **L** grabs fighters, and **`;`** activates Awakening.
+
+This layout is automatic for Arcade, Training Lab, online matches, and local matches where the other slots are CPUs or have assigned controllers. Old arrow-based solo settings switch to this layout automatically. For the original P1 bindings, choose **Controls → Solo keyboard → Classic layout**.
+
+### Shared keyboard
+
+| Action | P1 | P2 |
 | --- | --- | --- |
 | Move | A / D | Left / Right arrows |
 | Jump / double jump | W | Up arrow |
@@ -40,18 +48,19 @@ Use the mouse, arrows, or **Tab** to navigate the menus and **Enter** to select.
 | Shield / dodge | H | L |
 | Pick up / use item | R | U |
 | Elemental Awakening | Q | O |
+| Grab fighter | E | I |
 
-P3 uses **T** for items and **/** for Awakening; P4 uses numpad **7** and **0**. The **Controls** screen lists all four layouts.
+P3 uses **T** for items, **/** for Awakening, and **,** for grab; P4 uses numpad **7**, **0**, and **9**. The **Controls** screen lists all four layouts.
 
 ### Gamepads
 
-Stick or D-pad to move and aim; **A** jumps, **X** attacks, **B** uses a special, **LB** shields, **Y** picks up/uses items, and **RB** awakens. Press any gamepad button to claim P1 (also the online slot). On the local setup screen, additional players press **Start** to join the next slot or **Back/View** to release it. Keyboards can still be used for unclaimed slots. In menus, **A** confirms and **B** goes back; during local play **Start** pauses. Desktop supports SDL-mapped controllers; browsers use standard Gamepad API mappings. On the web, click the game first to activate audio.
+Stick or D-pad to move and aim; **A** jumps, **X** attacks, **B** uses a special, **LB** shields, **LT** grabs fighters, **Y** picks up/uses items, and **RB** awakens. Press any gamepad button to claim P1 (also the online slot). On the local setup screen, additional players press **Start** to join the next slot or **Back/View** to release it. Keyboards can still be used for unclaimed slots. In menus, **A** confirms and **B** goes back; during local play **Start** pauses. Desktop supports SDL-mapped controllers; browsers use standard Gamepad API mappings. On the web, click the game first to activate audio.
 
 Copy `data/gamepad.example.json` to `data/gamepad.json` to set the deadzone and remap gameplay buttons on desktop. Menu navigation remains on the stick/D-pad and A/B.
 
 Hold **S** or **Down** to pass through thin floating platforms. Let go before reaching a lower platform if you want to land on it. The solid main island cannot be dropped through; Down crouches there when stationary. **Tap Down while descending** to start a fast-fall. Holding Down from the ground or earlier in the jump won't start one. Tap jump for a short hop, hold it for a higher jump, or press again in midair to double-jump.
 
-**Ledge recovery:** Steer toward the exposed edge of the main island when you're just below the lip. Once hanging, tap **toward the stage** again to climb, press **Jump** to spring up, or tap **Down** or **away** to drop. The catch is briefly protected, but only one fighter can use each ledge at once, and you can't grab it again without landing. The bottom blast zone is deeper and camera tracking now follows low recoveries. Save your double jump and **Up + Special** for paths that cannot reach a ledge directly.
+**Ledge recovery:** Steer toward the exposed edge of the main island when you're below the lip. Once hanging, tap **toward the stage** again to climb, press **Jump** to spring up, or tap **Down** or **away** to drop. The catch is briefly protected, but only one fighter can use each ledge at once, and you can't grab it again without landing. All arenas give you about **190 more world pixels** before a bottom KO. Save your double jump and **Up + Special** for deep returns: recovery specials can buffer during the end of hitstun and gain lift when cast far below the lip. Solid platforms still block approaches from directly underneath.
 
 Tap Attack for a jab. Combine it with a direction for a different attack, tap it while running for a dash attack, or use it in the air for an aerial. Up shares the jump key by default: press it together with Attack for a grounded up attack, or bind a separate `up` key.
 
@@ -62,13 +71,15 @@ Tap Attack for a jab. Combine it with a direction for a different attack, tap it
 | Special alone | **Fireball:** fast, short-range projectile | **Water Orb:** slower projectile that travels much farther |
 | Left/Right + Special | **Flame Dash:** lunges and strikes in the chosen direction | **Tidal Whip:** reaches out without moving you forward |
 | Up + Special | **Flame Rise:** fast upward boost with a hitbox | **Geyser:** higher boost with more sideways reach |
-| Down + Special | **Eruption:** slow, strong blast around Fire; grounded only | **Water Barrier:** briefly softens melee hits and absorbs one projectile |
+| Down + Special | **Eruption:** grounded blast followed by two outward flare zones | **Water Barrier:** quick defense; absorbs one shot and briefly stalls an aerial fall |
 
-To recover, hold **Up** (W for Fire, ↑ for Water), then tap Special. Also hold Left or Right to aim back toward the stage. You can use the boost once per airtime; landing or respawning restores it. Water Barrier lasts up to **1.8 seconds**, halves incoming melee damage while active, and has a **4-second cooldown** starting at activation. A projectile that hits the barrier consumes it early. A regular shield takes priority over the barrier if both are active.
+To recover, hold **Up** and tap **Special** (**W + `.`** on the default solo layout). Also steer toward the stage. You can use the boost once per airtime; landing or respawning restores it. Water Barrier lasts up to **1.8 seconds**, halves incoming melee damage while active, and has a **3.75-second cooldown** from activation. A projectile that hits the barrier consumes it early. A regular shield takes priority over the barrier if both are active.
 
 Hold Shield on the ground to block, or press Shield with a direction for a roll, spot dodge (Down), or directional air dodge. Only one air dodge is available per airtime. Shielding drains the guard meter; hits drain it faster. Release Shield to regenerate it, or risk a shield break that leaves you open.
 
 Press Shield just before a hit to **parry** instead. A parry protects your shield meter and briefly freezes melee attackers. It has a short cooldown; holding Shield gives you a normal block, not repeated parries.
+
+**Grabs beat shield.** Use Grab while grounded and close to a fighter. On a catch, tap a direction for a directional throw or press Attack for a forward throw. Up and down throws favor follow-ups; back and forward throws send opponents sideways. Dodge away from a grab, or press Jump or Grab while being held to escape a slow throw.
 
 | Fighter | Role | Neutral / Side / Up / Down special |
 | --- | --- | --- |
@@ -106,7 +117,7 @@ Clean Awakening hits deal **32–46%** at default settings. Most are strong fini
 ## Settings
 
 - The **Settings** menu saves camera tracking, particles, screen shake, FPS counter, collision overlay, and audio volumes. The collision overlay disables camera motion and shake to make frame inspection easier. Desktop also supports resolution and fullscreen. Browser settings use local storage. For advanced desktop settings such as the render cap, see `data/settings.example.json`.
-- Copy `data/controls.example.json` to `data/controls.json` to change key bindings. Key names include `"a"`, `"space"`, and `"left"`. Omitted or invalid entries use defaults; global shortcuts are reserved. Use `item` for the pickup binding (`grab` is still accepted for older configs).
+- Copy `data/controls.example.json` to `data/controls.json` to change key bindings. `solo` overrides the punctuation layout; `player1` through `player4` override the shared layouts (Classic solo uses `player1`). Key names include `"a"`, `"space"`, and `"left"`. Omitted or invalid entries use defaults; global shortcuts are reserved. Use `item` for the pickup binding (`grab` is still accepted for older configs).
 - Copy `data/match.example.json` to `data/match.json` to set `stocks` (1–9), `duration_seconds` (0–3600; `0` means untimed), `damage_multiplier`, or `knockback_multiplier` (0.25–3.0). When time expires, more stocks win; equal stocks compare lowest damage, then draw.
 - In `data/match.json`, `item_frequency` accepts `off`, `low`, `normal`, `high`, or `chaos`; `item_set` accepts `all`, `artifacts`, `weapons`, or `shift`. `item_weights` is a five-integer array that sums to 100. An optional integer `item_seed` makes local spawn rolls repeatable. Online rules are set separately by the room host.
 - Local configuration files are optional and ignored by Git. Some keyboards limit how many keys register together; remapping can help work around this.
@@ -163,8 +174,8 @@ The tests cover movement and combat, CPU recovery, Arcade progression, Training 
 
 ## Current limitations
 
-Some normals are shared and the sprites are temporary. CPUs make decisions about threats, positioning, and recovery; they can still miss unusual platform routes or fall after a strong knockback. Online positions interpolate between server snapshots without rollback or prediction. Fighter grabs, throws, charged attacks, and touch controls are not implemented. The controller adapter handles SDL-mapped devices and browser-standard pads; not every physical model has been tested.
+Some normals are shared and the sprites are temporary. CPUs have fighter-specific spacing and special choices, but can still miss unusual platform routes or fall after a strong knockback. Online positions interpolate between server snapshots without rollback or prediction. Charged attacks and touch controls are not implemented. Not every physical controller model has been tested.
 
-Deploy the updated room server and clients together for online CPU slots and the new ledge states. CPU difficulty, recovery depth, and Awakening balance can benefit from longer human playtests.
+Deploy the updated room server and clients together: the new Grab input and states require the updated online protocol. See [the balance checklist](docs/BALANCE_PLAYTEST.md) for hands-on 1v1 and four-player tests.
 
 See [Ideas for the next update](docs/NEXT_UP.md) for follow-up work.

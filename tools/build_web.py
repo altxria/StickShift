@@ -40,7 +40,7 @@ def main() -> None:
     html = index.read_text(encoding="utf-8")
     html = html.replace("<head>", '<head><script src="./bridge.js"></script>', 1)
     html = html.replace("</head>", """<style>
-  body { background: #1d1d1d !important; overflow: hidden; }
+  body { background: #09101d !important; overflow: hidden; }
   #canvas { width: 100% !important; height: 100% !important; }
 </style></head>""", 1)
     html = html.replace("<title>web-app</title>", "<title>StickShift</title>", 1)

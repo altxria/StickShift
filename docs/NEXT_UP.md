@@ -7,9 +7,9 @@
 - **Party presets:** Artifacts Only, Weapons Only, and Shift Showdown for local and online matches.
 - **Fighter Move Cards:** The four specials, startup frames, a follow-up, and a recovery tip for every fighter.
 
-## Recommended: Run a recovery and Awakening balance pass
+## Recommended: Human balance playtest
 
-Play short sessions with two and four human players. Watch whether ledge climbs are readable, how often fighters get back from deep launches, and which Awakenings feel fair to dodge or shield. Add a couple of repeatable edgeguard drills so those comparisons aren't left to random match situations.
+The current build adds deeper recovery, repeatable Recovery/Edgeguard/Awakening drills, directional throws, and fighter-specific CPU tactics. Run the [hands-on checklist](BALANCE_PLAYTEST.md) in two- and four-player matches before tuning those mechanics again.
 
 ## Next candidates
 
@@ -17,8 +17,7 @@ Play short sessions with two and four human players. Watch whether ledge climbs 
 | --- | --- | --- |
 | Training recording | Repeat a specific matchup situation | Record one dummy action sequence and bind playback to a reset. Try the Glacial follow-up, returning Boomerang, and Shadow cross-up drills first. |
 | Arcade scorecard | More reasons to return to solo play | First track a local best time and stocks lost for each difficulty. Consider alternate routes only after human playtests. |
-| Fighter-specific CPU behavior | Make Arcade opponents behave like their fighters | Have Water maintain whip range, Earth challenge landings, and Shadow time cross-ups around its returning blade. |
-| Grabs and throws | Give players an answer to someone who holds shield | Start with a short grab, one escape rule, and directional throws. Test separately from ledge rules. |
+| CPU matchup tuning | Make Arcade opponents less predictable | Compare their new fighter-specific choices against human play; tune suspiciously strong reactions and repeated habits. |
 | Match replays | Review close games or reproduce a balance issue | Record the stage, lineup, rules, item seed, and authoritative inputs for the latest match. Start with local replay and add downloads later. |
 
 **Defer:** more fighters, ranked matchmaking, and rollback. Prioritize making the current roster easy to learn and the existing online matches easy to playtest. Ranked needs a reliable player pool; a new netcode model should be driven by measured latency problems.

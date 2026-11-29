@@ -1,5 +1,7 @@
 import unittest
 
+from characters import ROSTER
+from controls.cpu import CPU
 from controls.state import Button, InputState
 from core.simulation import Simulation
 from core.match import MatchRules
@@ -73,3 +75,21 @@ class LedgeTests(unittest.TestCase):
         self.assertGreater(training.fighters[0].x, training.stage.main.right)
         self.assertEqual(training.tick, 0)
         self.assertEqual(training.fighters[0].stocks, training.rules.stocks)
+
+    def test_all_fighters_can_recover_from_the_deep_drill_after_15_idle_frames(self):
+        for character in ROSTER.values():
+            with self.subTest(character=character.id):
+                training = Simulation(rules=MatchRules(training=True), lineup=(character, ROSTER["water"]))
+                options = TrainingOptions()
+                options.start_drill(training, 0)
+                fighter = training.fighters[0]
+                for _ in range(15):
+                    training.step((IDLE, IDLE))
+                self.assertGreater(fighter.y, 820)
+                cpu = CPU(0, dummy="Recover")
+                for _ in range(170):
+                    training.step((cpu.controls(training), IDLE))
+                    options.update_drill(training)
+                    if options.drill_feedback:
+                        break
+                self.assertTrue(options.drill_feedback.startswith("Back onstage"), options.drill_feedback)

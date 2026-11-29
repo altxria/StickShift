@@ -45,6 +45,7 @@ class Burst:
     recovery_drag: float = 1.0
     blink: tuple[float, float] | None = None
     gravity_scale: float = 1.0
+    steer: float = 0.0  # Additional horizontal air control while launching.
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,10 @@ class Action(StrEnum):
     LANDING_LAG = "landing_lag"
     LEDGE_HANG = "ledge_hang"
     LEDGE_CLIMB = "ledge_climb"
+    GRAB = "grab"
+    HOLD = "grab_hold"
+    GRABBED = "grabbed"
+    THROW = "throw"
 
 
 @dataclass
@@ -151,6 +156,8 @@ class CombatState:
     frost_ticks: int = 0
     frost_immunity: int = 0
     freeze_ticks: int = 0
+    recovery_buffer: int = 0
+    grab_immunity: int = 0
 
     def enter(self, action: Action, remaining: int = 0) -> None:
         self.action, self.remaining, self.attack = action, remaining, None

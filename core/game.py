@@ -9,7 +9,7 @@ from time import monotonic, perf_counter_ns
 import pygame
 
 from controls.cpu import CPU
-from controls.keyboard import CONTROLS_PATH, Keyboard, load_bindings
+from controls.keyboard import CONTROLS_PATH, FRAME_STEP_KEY, Keyboard, load_bindings, load_solo_binding
 from controls.gamepad import Gamepads
 from core.browser import IS_BROWSER, bridge
 from characters import ROSTER
@@ -17,7 +17,7 @@ from core.clock import FixedStepClock, FramePacer
 from core.config import TITLE, VIEW_SIZE
 from controls.state import InputState
 from core.match import MATCH_COUNTDOWN, MATCH_PATH, MatchRules
-from core.settings import SETTINGS_PATH, Settings
+from core.settings import DEFAULT_SOLO_KEYBOARD, SETTINGS_PATH, Settings
 from core.simulation import Simulation
 from multiplayer.client import OnlineSession
 from rendering import ui
@@ -77,22 +77,23 @@ class Game:
             self._open_display()
             pygame.display.set_caption(TITLE)
             bindings = load_bindings(self.controls_path, count=4)
-            keyboard = Keyboard(bindings)
+            solo_binding = load_solo_binding(self.controls_path)
             self.online = OnlineSession()
             try:
-                await self._loop(keyboard, bindings, frame_limit)
+                await self._loop(bindings, solo_binding, frame_limit)
             finally:
                 self.online.close()
         finally:
             ui.clear_text_cache()
             pygame.quit()
 
-    async def _loop(self, keyboard: Keyboard, bindings, frame_limit: int | None) -> None:
+    async def _loop(self, bindings, solo_binding, frame_limit: int | None) -> None:
         render_clock = pygame.time.Clock()
         step_clock = FixedStepClock()
         pacer = FramePacer()
         assets = FighterArt()
         pads = Gamepads()
+        keyboard = Keyboard(bindings)
         renderer = Renderer(self.simulation.stage, self.simulation.rules.stocks, self.simulation.lineup, assets=assets)
         previous = current = self.simulation.snapshot()
         renderer.advance_animations(current)
@@ -106,7 +107,7 @@ class Game:
 
         panel = LobbyPanel(self.online, self.simulation.rules, self.simulation.lineup,
                            settings=self.settings, save_settings=self.apply_settings, quit_game=quit_game,
-                           bindings=bindings, assets=assets)
+                           bindings=bindings, solo_binding=solo_binding, assets=assets)
         panel.open("home")
         local_running = not self.start_in_menu
         mode = "local" if local_running else "lobby"
@@ -117,13 +118,26 @@ class Game:
         cpus = {}
         training_cpu = None
         arcade = None
+        using_solo = False
+
+        def select_keyboard(solo, *, reset=False):
+            nonlocal keyboard, using_solo
+            use_solo = solo and self.settings.solo_keyboard == DEFAULT_SOLO_KEYBOARD
+            if reset or use_solo != using_solo:
+                # Keep all four slots for gamepads, but don't send solo keys to P2–P4.
+                keyboard = Keyboard((solo_binding, {}, {}, {}) if use_solo else bindings)
+                using_solo = use_solo
+
+        def only_player_one_on_keyboard():
+            return self.simulation.rules.training or all(
+                i in cpus or pads.slots[i] is not None for i in range(1, len(self.simulation.fighters)))
 
         def resume_local():
             nonlocal mode
             self.online.leave()
             mode = "local"
             panel.blur()
-            keyboard.clear()
+            select_keyboard(only_player_one_on_keyboard(), reset=True)
 
         def restart_local():
             nonlocal previous, current, training_cpu
@@ -131,6 +145,7 @@ class Game:
             if self.simulation.rules.training:
                 self.simulation.fighters[1].damage = dummy_damage
                 training_cpu = None
+                panel.training.drill_active = panel.training.drill_feedback = ""
                 if panel.training.start_charged:
                     panel.training.charge(self.simulation)
             for index, cpu in cpus.items():
@@ -199,13 +214,16 @@ class Game:
             nonlocal previous, current, training_cpu
             previous = current
             if self.simulation.rules.training:
-                if training_cpu is None or training_cpu.dummy != panel.training.dummy:
-                    training_cpu = CPU(1, dummy=panel.training.dummy)
+                dummy_mode = "Recover" if panel.training.drill_active == "Edgeguard" else panel.training.dummy
+                if training_cpu is None or training_cpu.dummy != dummy_mode:
+                    training_cpu = CPU(1, dummy=dummy_mode)
                 commands = (inputs[0], training_cpu.controls(self.simulation))
             else:
                 commands = tuple(cpus[i].controls(self.simulation) if i in cpus else inputs[i]
                                  for i in range(len(self.simulation.fighters)))
             self.simulation.step(commands)
+            if self.simulation.rules.training:
+                panel.training.update_drill(self.simulation)
             current = self.simulation.snapshot()
             renderer.advance_animations(current)
             if current.tick != previous.tick:
@@ -232,9 +250,13 @@ class Game:
             panel.lab_status = "Awakening charged."
 
         def start_recovery_drill():
-            panel.training.start_recovery(self.simulation)
+            nonlocal training_cpu
+            panel.training.start_drill(self.simulation, dummy_damage)
+            renderer.reset_animations()
             refresh_training()
-            panel.lab_status = "Resume, then recover to the stage."
+            renderer.advance_animations(current)
+            training_cpu = None
+            panel.lab_status = "Drill set. Resume to try it."
 
         def return_from_results():
             if mode == "online" and self.online.player == 0:
@@ -265,7 +287,7 @@ class Game:
                     online_match = self.online.match
                     online_draw_tick = -1
                     panel.blur()
-                    keyboard.clear()
+                    select_keyboard(solo=True, reset=True)
                 mode = "online"
             elif mode == "online":
                 mode, online_renderer = "lobby", None
@@ -277,6 +299,8 @@ class Game:
             menu_input = mode in ("lobby", "pause") or ended
             local_setup = mode == "lobby" and panel.page == "local" and not lobby
             events += pads.sample(menus=menu_input, local_setup=local_setup, local_match=mode in ("local", "pause"))
+            if mode == "local" and not ended:
+                select_keyboard(only_player_one_on_keyboard())
             if local_setup:
                 panel.local_count = max(panel.local_count, max((i + 1 for i, pad in enumerate(pads.slots) if pad is not None), default=2))
             for event in events:
@@ -338,7 +362,8 @@ class Game:
                         panel.settings = self.apply_settings(replace(self.settings, show_fps=not self.settings.show_fps))
                     elif event.key == pygame.K_F2:
                         panel.settings = self.apply_settings(replace(self.settings, show_hitboxes=not self.settings.show_hitboxes))
-                    elif event.key == pygame.K_PERIOD and mode == "pause" and self.simulation.rules.training and not panel.lab_picker:
+                    elif (event.key == FRAME_STEP_KEY and mode == "pause" and self.simulation.rules.training
+                          and not panel.lab_picker):
                         step_training()
                     elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                         if mode == "online" and self.online.frames and self.online.frames[-1].result:
@@ -376,6 +401,8 @@ class Game:
                     options["elapsed"] = 0
                     options["screen_shake"] = False
                 arcade_status = arcade.label if arcade else ""
+                if self.simulation.rules.training and panel.training.drill_active:
+                    arcade_status = panel.training.drill_feedback or f"DRILL: {panel.training.drill_active}"
                 if arcade and current.result and arcade.cleared(current.result):
                     arcade_status = f"Ladder cleared · {arcade.difficulty}"
                 renderer.draw(window, previous, current, step_clock.alpha, fps, self.settings.show_hitboxes,

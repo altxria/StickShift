@@ -9,6 +9,7 @@ from core.browser import IS_BROWSER, store, stored
 from core.config import DATA_DIR, VIEW_SIZE
 
 SETTINGS_PATH = DATA_DIR / "settings.json"
+DEFAULT_SOLO_KEYBOARD = "punctuation"
 MIN_RESOLUTION = (640, 360)
 MAX_RESOLUTION = (7680, 4320)
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class Settings:
     master_volume: int = 85
     music_volume: int = 65
     effects_volume: int = 85
+    solo_keyboard: str = DEFAULT_SOLO_KEYBOARD
 
     @classmethod
     def load(cls, path: Path = SETTINGS_PATH) -> "Settings":
@@ -89,6 +91,8 @@ class Settings:
             screen_shake=screen_shake if isinstance(screen_shake, bool) else defaults.screen_shake,
             master_volume=volume("master_volume"), music_volume=volume("music_volume"),
             effects_volume=volume("effects_volume"),
+            # The old arrow-based "split" preset becomes the new default.
+            solo_keyboard="classic" if values.get("solo_keyboard") == "classic" else defaults.solo_keyboard,
         )
 
     def save(self, path: Path = SETTINGS_PATH) -> None:

@@ -17,7 +17,7 @@ from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, valid_weights
 from gameplay.items import ItemPose
 from stages.catalog import STAGES
 
-VERSION = 1
+VERSION = 2  # Dedicated fighter-grab input and grapple action states.
 CLIENT_LIMIT = 1024
 SERVER_LIMIT = 32768
 BUTTON_MASK = sum(Button)

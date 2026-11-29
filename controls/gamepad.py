@@ -10,7 +10,7 @@ from core.config import DATA_DIR
 from core.settings import read_json_object
 
 MAPPING = {Button.JUMP: "a", Button.ATTACK: "x", Button.SPECIAL: "b", Button.SHIELD: "lb",
-           Button.GRAB: "y", Button.AWAKEN: "rb"}
+           Button.GRAB: "y", Button.AWAKEN: "rb", Button.FIGHTER_GRAB: "lt"}
 KEYS = {"a": pygame.K_RETURN, "b": pygame.K_ESCAPE, "start": pygame.K_ESCAPE,
         "left": pygame.K_LEFT, "right": pygame.K_RIGHT, "up": pygame.K_UP, "down": pygame.K_DOWN}
 WEB = dict(a=0, b=1, x=2, y=3, lb=4, rb=5, lt=6, rt=7, back=8, start=9,

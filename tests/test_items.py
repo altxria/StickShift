@@ -179,3 +179,20 @@ class ItemTests(unittest.TestCase):
         self.sim.items.inventory[0].awakening = True
         self.tick(105, left=press(Button.AWAKEN))
         self.assertEqual(self.b.damage, 0)
+
+    def test_four_player_awakening_respects_shield_and_never_stacks_columns(self):
+        from stages.catalog import stage_for
+
+        stage = stage_for("battlefield", 4)
+        lineup = (ROSTER["lightning"], WATER, ROSTER["fire"], ROSTER["metal"])
+        sim = Simulation(stage, MatchRules(training=True), lineup)
+        for index, fighter in enumerate(sim.fighters):
+            fighter.x = 531 + index * 105
+        sim.items.inventory[0].awakening = True
+        shield = InputState(held=Button.SHIELD)
+        sim.step((press(Button.AWAKEN), IDLE, IDLE, shield))
+        for _ in range(104):
+            sim.step((IDLE, IDLE, IDLE, shield))
+        self.assertEqual(sim.fighters[1].damage_received, 41)
+        self.assertEqual(sim.fighters[2].damage_received, 41)
+        self.assertEqual(sim.fighters[3].damage_received, 0)

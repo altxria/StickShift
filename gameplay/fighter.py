@@ -134,7 +134,17 @@ class Fighter:
         terminal = self.stats.fast_fall_speed if self.fast_falling else self.stats.fall_speed
         # Gravity has a terminal fall speed but does not erase fast downward launches.
         self.vertical_speed = min(max(terminal, self.vertical_speed), self.vertical_speed + self.stats.gravity * gravity_scale)
-        movement = move_body(self.x, self.y, self.horizontal_speed, self.vertical_speed,
+        dx = self.horizontal_speed
+        main = stage.main
+        # While rising back from outside, guide the body alongside the island instead of under it.
+        # It never crosses the solid side; inward momentum carries through once feet clear the lip.
+        if self.y > main.y and self.vertical_speed < 0:
+            margin = self.stats.half_width + 1
+            if self.x <= main.x - margin and dx > 0:
+                dx = min(dx, main.x - margin - self.x)
+            elif self.x >= main.right + margin and dx < 0:
+                dx = max(dx, main.right + margin - self.x)
+        movement = move_body(self.x, self.y, dx, self.vertical_speed,
                              self.stats.half_width, self.stats.body_height, stage.platforms, drop=down and not jumped)
         self.x, self.y = movement.x, movement.y
         self.grounded = movement.support is not None

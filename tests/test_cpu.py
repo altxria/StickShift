@@ -68,6 +68,25 @@ class CPUTests(unittest.TestCase):
         self.assertEqual(sim.fighters[1].damage, 0)
         self.assertLess(sim.fighters[1].combat.guard, 100)
 
+    def test_water_cpu_uses_whip_at_its_tip_instead_of_running_into_melee(self):
+        sim = Simulation(lineup=(ROSTER["fire"], ROSTER["water"]))
+        sim.fighters[0].x, sim.fighters[1].x = 550, 649
+        cpu = CPU(1, "Expert", seed=5)
+        for _ in range(18):
+            sim.step((IDLE, cpu.controls(sim)))
+        self.assertEqual(sim.fighters[0].damage, 10)
+        self.assertAlmostEqual(sim.fighters[1].x, 649)
+
+    def test_earth_cpu_uses_quake_to_catch_a_descending_opponent(self):
+        sim = Simulation(lineup=(ROSTER["air"], ROSTER["earth"]))
+        first, second = sim.fighters
+        first.x, second.x = 580, 637
+        first.grounded, first.y, first.vertical_speed = False, sim.stage.main.y - 38, 5
+        cpu = CPU(1, "Expert", seed=5)
+        for _ in range(18):
+            sim.step((IDLE, cpu.controls(sim)))
+        self.assertEqual(first.damage, 14)
+
     def test_training_reactions_wait_for_damage_and_stun_to_finish(self):
         for mode in ("Shield after hit", "Jump after hit"):
             with self.subTest(mode=mode):

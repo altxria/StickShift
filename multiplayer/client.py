@@ -179,7 +179,7 @@ class OnlineSession:
 
     def input(self, state) -> None:
         if self.match and self.frames and not self.frames[-1].result:
-            state = InputState(state.held, state.pressed | self.unsent.pressed, state.released | self.unsent.released)
+            state = state.with_pending(self.unsent)
             if self.send("input", match=self.match, seq=self.sequence + 1, **input_fields(state)):
                 self.sequence += 1
                 self.unsent = InputState()
