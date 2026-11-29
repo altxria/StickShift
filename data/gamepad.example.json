@@ -1,0 +1,4 @@
+{
+  "deadzone": 0.32,
+  "buttons": {"jump": "a", "attack": "x", "special": "b", "shield": "lb", "item": "y", "awaken": "rb"}
+}

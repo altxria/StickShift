@@ -171,14 +171,40 @@ class Effects:
         self.bursts.extend((tick, effect) for effect in effects)
         del self.bursts[:-48]
 
+    def shake(self, tick: int, alpha: float) -> tuple[int, int]:
+        """Use the strongest recent impact; trades don't add together."""
+        strength = 0.0
+        for start, effect in self.bursts:
+            age = tick - start + alpha
+            if not 0 <= age < 8:
+                continue
+            peak = 12 if effect.kind == "awakening" else 7 if effect.kind == "ko" else 5 if effect.kind in ("break", "parry") else 0
+            if effect.kind == "hit" and effect.strength >= 1.2:
+                peak = 3 * effect.strength
+            strength = max(strength, peak * (1 - age / 8) ** 2)
+        return (round(strength * cos((tick + alpha) * 2.1)), round(strength * 0.6 * sin((tick + alpha) * 2.8)))
+
     def draw(self, world: pygame.Surface, tick: int, alpha: float, lineup: tuple[Character, ...],
              particles: bool = True) -> None:
         self.bursts = [(start, event) for start, event in self.bursts if tick - start <= 18]
         for start, effect in self.bursts:
             if start > tick:
                 continue  # An interpolating client may receive an event before it displays that tick.
+            if effect.kind in ("attack", "heavy", "air_attack", "special"):
+                continue  # Audio-only attack cues.
             progress = min(1.0, (tick - start + alpha) / 18)
             if progress >= 1:
+                continue
+            if effect.kind in ("land_dust", "dash_dust"):
+                if particles:
+                    fade = round(173 - progress * 98)
+                    color = (fade, fade - 6, fade - 13)
+                    span = 30 if effect.kind == "land_dust" else 18
+                    for puff in (-2, -1, 0, 1, 2):
+                        x = effect.x + puff * (4 + span * progress / 2)
+                        y = effect.y - 2 - (1 + abs(puff) * 3) * progress
+                        size = max(1, round((5 - abs(puff)) * (1 - progress)))
+                        draw.ellipse(world, color, (round(x) - size, round(y) - size, size * 2, size))
                 continue
             character = lineup[effect.player]
             tint = character.color
@@ -192,6 +218,10 @@ class Effects:
             center = round(x), round(y)
             radius = round((8 + 28 * progress) * effect.strength)
             if effect.kind != "dodge":
+                if effect.kind in ("hit", "ko", "break", "parry") and progress < 0.47:
+                    w = max(1, round((8 + 5 * effect.strength) * (1 - 2 * progress)))
+                    draw.polygon(world, WHITE, ((center[0] - w, center[1]), (center[0], center[1] - w // 2),
+                                                (center[0] + w, center[1]), (center[0], center[1] + w // 2)))
                 draw.circle(world, color, center, radius, 2)
             count = (11 if effect.kind in ("hit", "ko", "break") else 6) if particles else 0
             for index in range(count):

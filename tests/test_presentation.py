@@ -41,3 +41,13 @@ class PresentationTests(unittest.TestCase):
         x, y, w, h = spread
         self.assertTrue(0 <= x <= x + w <= 1280 and 0 <= y <= y + h <= 720)
         self.assertEqual(camera.update([], 0, False), (0, 0, 1280, 720))
+
+    def test_camera_follows_a_low_recovery_and_returns_to_the_arena(self):
+        camera = ArenaCamera()
+        for _ in range(10):
+            _, y, _, h = camera.update([(190, 800), (887, 480)], 1 / 60, True, world_bottom=995)
+        self.assertGreater(y, 130)
+        self.assertLess(835, y + h - 65)
+        for _ in range(160):
+            _, y, _, h = camera.update([(389, 480), (887, 480)], 1 / 60, True, world_bottom=995)
+        self.assertLessEqual(y + h, 720)

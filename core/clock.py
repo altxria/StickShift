@@ -7,6 +7,22 @@ NANOSECONDS_PER_SECOND = 1_000_000_000
 MAX_FRAME_NS = 100_000_000
 
 
+class FramePacer:
+    """Schedule against the original cadence, rather than adding sleep overshoot to every frame."""
+
+    def __init__(self) -> None:
+        self.deadline: float | None = None
+        self.rate = 0
+
+    def delay(self, rate: int, frame_started: float, now: float) -> float:
+        interval = 1 / rate
+        if self.deadline is None or self.rate != rate or now - self.deadline >= interval * 3:
+            self.deadline = frame_started
+        self.rate = rate
+        self.deadline += interval
+        return max(0.0, self.deadline - now)
+
+
 class FixedStepClock:
     def __init__(self) -> None:
         self._remainder = 0

@@ -24,7 +24,7 @@ def main() -> None:
     site = ROOT_DIR / "build" / "pages"
     work.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT_DIR / "main.py", work)
-    ignore = shutil.ignore_patterns("__pycache__", "server.py", "settings.json", "controls.json", "match.json")
+    ignore = shutil.ignore_patterns("__pycache__", "server.py", "settings.json", "controls.json", "gamepad.json", "match.json")
     for name in ("assets", "characters", "controls", "core", "data", "gameplay", "multiplayer", "rendering", "stages"):
         source = ROOT_DIR / name
         if source.exists():
@@ -40,7 +40,7 @@ def main() -> None:
     html = index.read_text(encoding="utf-8")
     html = html.replace("<head>", '<head><script src="./bridge.js"></script>', 1)
     html = html.replace("</head>", """<style>
-  body { background: #0b1420 !important; overflow: hidden; }
+  body { background: #1d1d1d !important; overflow: hidden; }
   #canvas { width: 100% !important; height: 100% !important; }
 </style></head>""", 1)
     html = html.replace("<title>web-app</title>", "<title>StickShift</title>", 1)

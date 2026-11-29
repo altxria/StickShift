@@ -22,6 +22,5 @@ LIGHTNING = Character("lightning", "Lightning", (255, 218, 83),
         "up_special": Attack("up_special", 5, 4, 21, Strike(8, 7.2, 1.3, 76, 9, 4),
             (Box(-27, -64, 54, 58),), recovery_move=True,
             burst=Burst(x=2.1, y=-5.5, steerable=True, blink=(82, -117)), effect="blink"),
-        "down_special": Attack("down_special", 11, 6, 20, Strike(12, 8.6, 1.45, 67, 11, 5),
-            (Box(-54, -65, 108, 65),), landing_lag=7, radial=True, effect="discharge"),
+         "down_special": Attack("down_special", 12, 1, 29, SPARK, (), landing_lag=10, behavior="storm"),
     }))

@@ -2,7 +2,7 @@
 
 ## Add or replace a sprite sheet
 
-1. Place a PNG with a transparent background in `assets/characters/<fighter>/`, where the fighter ID is `fire`, `water`, `earth`, `air`, `lightning`, or `ice`. `spritesheet.png` is a suggested name, not a requirement. Export the art facing **right**; the game mirrors it automatically.
+1. Place a PNG with a transparent background in `assets/characters/<fighter>/`, where the fighter ID is `fire`, `water`, `earth`, `air`, `lightning`, `ice`, `metal`, `nature`, `shadow`, or `light`. `spritesheet.png` is a suggested name, not a requirement. Export the art facing **right**; the game mirrors it automatically.
 2. Copy [`data/animations/fire.example.json`](../data/animations/fire.example.json) to `data/animations/<fighter>.json`. Change the PNG paths and dimensions to match your art. Paths are relative to the JSON file's directory, not where you launch Python. Forward slashes work on Windows too.
 3. Preview the clip and restart the game to load changes. No Python edits are needed. A custom clip replaces just that animation; a missing or malformed clip does not disable gameplay.
 
@@ -28,11 +28,11 @@ For individual adjustments, add `"frame_overrides": {"1": {"anchor": [24, 50], "
 | Movement | `idle`, `walk`, `run`, `crouch`, `jump`, `fall`, `fast_fall`, `land` |
 | Ground attacks | `neutral_attack`, `side_attack`, `up_attack`, `down_attack`, `dash_attack` |
 | Aerials | `neutral_air`, `forward_air`, `back_air`, `up_air`, `down_air` |
-| Specials | `neutral_special`, `side_special`, `up_special`, `down_special` |
+| Specials | `neutral_special`, `side_special`, `up_special`, `down_special`, `awakening` |
 | Defense and state | `shield`, `dodge`, `hurt`, `knockback`, `shield_break`, `respawn`, `victory` |
 | Generic fallbacks | `attack`, `special` |
 
-`grab`, `throw`, and `ledge_hang` are reserved for future moves and can already be previewed if supplied. The game tries the exact custom clip, then related custom clips (for example, `attack` for `neutral_attack`), then the equivalent bundled choices, then a movement substitute or `idle`, then a static stick figure. A custom `back_air` should be drawn striking behind the right-facing character; a generic substitute may be mirrored toward the strike. Fire and Water can use separate art for each of the four special identifiers, and the preview uses the selected fighter's frame data.
+`ledge_hang` and `ledge_climb` are used for edge recovery. Their fallbacks are `fall` and `land`. `grab` and `throw` are reserved for future moves. The game tries the exact custom clip, then related custom clips (for example, `attack` for `neutral_attack`), then the equivalent bundled choices, then a movement substitute or `idle`, then a static stick figure. A custom `back_air` should be drawn striking behind the right-facing character; a generic substitute may be mirrored toward the strike. Fire and Water can use separate art for each of the four special identifiers, and the preview uses the selected fighter's frame data.
 
 The built-in fallback files are `placeholder.png` (6 columns of 64 × 72 movement cells) and `placeholder_combat.png` (3 columns of 100 × 88 combat cells), in each character's asset folder. They are temporary. `python -m tools.make_placeholder_sheets` regenerates those files; `--combat-only` leaves the movement sheets untouched. Keep your own art under different names.
 
@@ -47,6 +47,6 @@ Use **Up/Down** to switch clips, **Space** to play or pause, **Left/Right** to i
 
 ## Audio and other assets
 
-Optional OGG sound files under `assets/sounds/` are loaded by name: `hit.ogg`, `block.ogg`, `parry.ogg`, `ko.ogg`, `cast.ogg`, `shield_break.ogg`, and `vent_hit.ogg`. Put an optional looping track at `assets/music/battlefield.ogg`. The game runs silently with empty folders. In the browser, playback attempts to start on the first in-game click or keypress. Rebuild Pages after adding assets.
+The bundled CC0 audio can be replaced by filename. Sound effects are loaded from `assets/sounds/`: `attack`, `heavy`, `air_attack`, `special`, `cast`, `hit`, `block`, `parry`, `ko`, `shield_break`, `vent_hit`, `item`, and `awakening` (all `.ogg`). The music system uses `assets/music/menu.ogg` or the current arena ID (`battlefield`, `volcanic`, `frozen`, `sky`, `forest`). It loops the selected track. The game runs silently with empty folders. In the browser, playback starts on the first in-game click or keypress. Rebuild Pages after changing assets. See the [audio credits](AUDIO_CREDITS.md) for source and license details.
 
 External fonts and stage art are not loaded yet. Include filenames, intended use, and licensing information when handing over assets.

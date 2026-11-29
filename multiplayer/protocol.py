@@ -5,6 +5,7 @@ import re
 from dataclasses import asdict
 
 from characters import ROSTER
+from controls.cpu import DIFFICULTIES
 from controls.state import Button, InputState
 from core.match import MatchResult
 from core.simulation import FighterPose, Snapshot
@@ -12,6 +13,8 @@ from gameplay.attacks import Action
 from gameplay.combat import Effect, ProjectilePose
 from gameplay.fighter import Motion
 from gameplay.hitboxes import Box
+from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, valid_weights
+from gameplay.items import ItemPose
 from stages.catalog import STAGES
 
 VERSION = 1
@@ -71,11 +74,23 @@ def client_message(raw) -> dict:
         valid = fields == {"character"} and isinstance(choice, str) and choice in ROSTER
     elif kind == "ready":
         valid = fields == {"ready"} and type(message["ready"]) is bool
+    elif kind == "cpu_add":
+        valid = not fields
+    elif kind == "cpu_remove":
+        valid = fields == {"slot"} and integer(message["slot"], 1, 3)
+    elif kind == "cpu_config":
+        character, difficulty = message.get("character"), message.get("difficulty")
+        valid = (fields == {"slot", "character", "difficulty"} and integer(message["slot"], 1, 3)
+                 and isinstance(character, str) and character in ROSTER
+                 and isinstance(difficulty, str) and difficulty in DIFFICULTIES)
     elif kind == "rules":
-        valid = ({"stocks", "seconds"} <= fields <= {"stocks", "seconds", "stage", "hazards"}
+        valid = ({"stocks", "seconds"} <= fields <= {"stocks", "seconds", "stage", "hazards", "item_frequency", "item_weights", "item_set"}
                  and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
                  and ("stage" not in fields or isinstance(message["stage"], str) and message["stage"] in STAGES)
-                 and ("hazards" not in fields or type(message["hazards"]) is bool))
+                 and ("hazards" not in fields or type(message["hazards"]) is bool)
+                 and ("item_frequency" not in fields or isinstance(message["item_frequency"], str) and message["item_frequency"] in ITEM_INTERVALS)
+                 and ("item_set" not in fields or isinstance(message["item_set"], str) and message["item_set"] in ITEM_SETS)
+                 and ("item_weights" not in fields or valid_weights(message["item_weights"])))
     elif kind in {"leave", "start", "rematch", "list_rooms", "back_lobby"}:
         valid = not fields
     elif kind == "ping":
@@ -111,10 +126,12 @@ def unpack_snapshot(payload: dict) -> Snapshot:
         player["motion"] = Motion(player["motion"])
         player["action"] = Action(player["action"])
         player["velocity"] = tuple(player["velocity"])
+        player["item_buffs"] = tuple(player.get("item_buffs", ()))
         player["attack_timing"] = tuple(player["attack_timing"]) if player["attack_timing"] is not None else None
         poses.append(FighterPose(**player))
     data["fighters"] = tuple(poses)
-    data["projectiles"] = tuple(ProjectilePose(p["owner"], Box(**p["box"]), p["facing"]) for p in data["projectiles"])
+    data["projectiles"] = tuple(ProjectilePose(p["owner"], Box(**p["box"]), p["facing"], p.get("kind", "")) for p in data["projectiles"])
+    data["items"] = tuple(ItemPose(**entry) for entry in data.get("items", ()))
     data["hitboxes"] = tuple((i, Box(**box)) for i, box in data["hitboxes"])
     data["effects"] = tuple(Effect(**e) for e in data["effects"])
     data["result"] = MatchResult(**data["result"]) if data["result"] else None

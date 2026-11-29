@@ -4,5 +4,6 @@ __pycache__/
 *.py[cod]
 data/settings.json
 data/controls.json
+data/gamepad.json
 data/match.json
 data/online.json

@@ -20,10 +20,11 @@ FALLBACKS = {
     "neutral_special": ("special", "attack"),
     "side_special": ("special", "neutral_special"), "up_special": ("special", "neutral_special"),
     "down_special": ("special", "neutral_special"),
+    "awakening": ("down_special", "special", "attack"),
 }
 MOVEMENT_SUBSTITUTES = {
     "land": "crouch", "shield": "crouch", "dodge": "crouch", "hurt": "fall", "knockback": "fall",
-    "shield_break": "fall", "ledge_hang": "fall", "down_attack": "crouch", "down_air": "fall", "up_attack": "jump",
+    "shield_break": "fall", "ledge_hang": "fall", "ledge_climb": "land", "down_attack": "crouch", "down_air": "fall", "up_attack": "jump",
 }
 
 

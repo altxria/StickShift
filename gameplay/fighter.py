@@ -57,6 +57,9 @@ class Fighter:
     damage_dealt: float = 0.0
     damage_received: float = 0.0
     knockouts: int = 0
+    item_size: float = 1.0
+    ledge_used: bool = False
+    ledge_side: int = 0
 
     def __post_init__(self) -> None:
         self.stats = self.character.stats
@@ -83,6 +86,7 @@ class Fighter:
     def hurtbox(self) -> Box:
         height = 36.0 if self.motion == Motion.CROUCH else self.stats.body_height + 8
         width = (self.stats.half_width + 4) * 2
+        width, height = width * self.item_size, height * self.item_size
         return Box(self.x - width / 2, self.y - height, width, height)
 
     def move(self, controls: InputState, stage: Stage, *, locked: bool = False, gravity_scale: float = 1.0) -> None:
@@ -108,6 +112,7 @@ class Fighter:
 
         if jumped:
             self.coyote_left = 0
+            self.ledge_used = False
             self.fast_falling = False
             self.land_ticks = 0
         if self.variable_jump and not controls.is_held(Button.JUMP):
@@ -121,7 +126,8 @@ class Fighter:
         )
         if dropping:
             self.vertical_speed = self.stats.drop_speed
-        elif down and not was_grounded and not jumped and not self.fast_falling and self.vertical_speed >= 0:
+        elif (not locked and controls.just_pressed(Button.DOWN) and not was_grounded and not jumped
+              and not controls.is_held(Button.UP) and not self.fast_falling and self.vertical_speed >= 0):
             self.fast_falling = True
             self.vertical_speed = max(self.vertical_speed, self.stats.fast_fall_start)
 
@@ -182,3 +188,7 @@ class Fighter:
         self.invincibility_ticks = invincibility_ticks
         self.reset_count += 1
         self.combat = CombatState()
+        self.stats = self.character.stats
+        self.item_size = 1.0
+        self.ledge_used = False
+        self.ledge_side = 0

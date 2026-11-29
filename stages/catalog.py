@@ -10,7 +10,7 @@ def arena(key: str, name: str, theme: str, top: tuple[int, int, int, int], ledge
     main = Platform(*top)
     return Stage(name, main, tuple(Platform(x, y, w, 22, one_way=True) for x, y, w in ledges),
                  ((main.x + main.width * 0.23, float(main.y)), (main.x + main.width * 0.77, float(main.y))),
-                 -96, 1376, -130, 766, key, theme, vent)
+                 -96, 1376, -130, 880, key, theme, vent)
 
 
 STAGES = {stage.id: stage for stage in (

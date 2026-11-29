@@ -14,7 +14,7 @@ BATTLEFIELD = Stage(
     blast_left=-96.0,
     blast_right=1376.0,
     blast_top=-100.0,
-    blast_bottom=760.0,
+    blast_bottom=870.0,
 )
 
 

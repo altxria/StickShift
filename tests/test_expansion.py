@@ -23,7 +23,7 @@ def tick(sim, n=1, left=IDLE, right=IDLE):
 
 class ExpansionTests(unittest.TestCase):
     def test_all_roster_members_and_every_stage_start_valid_matches(self):
-        self.assertEqual(len(ROSTER), 6)
+        self.assertEqual(len(ROSTER), 10)
         self.assertEqual(len(STAGES), 5)
         for stage_id in STAGES:
             for count in (2, 3, 4):
@@ -37,7 +37,7 @@ class ExpansionTests(unittest.TestCase):
 
     def test_expanded_fighters_have_four_working_special_inputs(self):
         verbs = ((Button.NONE, "neutral"), (Button.RIGHT, "side"), (Button.UP, "up"), (Button.DOWN, "down"))
-        for character in (EARTH, AIR, LIGHTNING, ICE):
+        for character in ROSTER.values():
             for direction, direction_name in verbs:
                 with self.subTest(character=character.id, special=direction_name):
                     sim = Simulation(lineup=(character, WATER))

@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -10,9 +11,15 @@ from controls.keyboard import Keyboard, load_bindings
 from controls.state import Button
 from core.config import ASSET_DIR
 from core.game import Game
+from core.match import MatchRules
 from core.settings import Settings
 from core.simulation import FighterPose
+from gameplay.item_rules import ITEMS
+from rendering import ui
 from rendering.audio import Audio
+from rendering.item_guide import GUIDE
+from rendering.item_icons import item_icon
+from rendering.lobby import LobbyPanel
 from rendering.placeholder_sprites import CELL_SIZE, load_placeholders
 from rendering.renderer import fit_view, pose_position
 from rendering.spritesheet import SpriteLoader
@@ -90,6 +97,34 @@ class PygameTests(unittest.TestCase):
             signatures.add(tuple(art.get_at((x, y))[:3] for x, y in ((100, 190), (645, 270), (1160, 615))))
         self.assertEqual(len(signatures), len(STAGES))
 
+    def test_all_item_badges_are_distinct_at_hud_size(self):
+        badges = [item_icon(kind, 22) for kind in ITEMS]
+        self.assertTrue(all(badge.get_size() == (22, 22) and badge.get_at((0, 0)).a == 0 for badge in badges))
+        self.assertEqual(len({pygame.image.tobytes(badge, "RGBA") for badge in badges}), len(ITEMS))
+
+    def test_item_guide_covers_catalog_and_tabs_work_from_the_main_menu(self):
+        keys = [key for entries in GUIDE.values() for key in entries]
+        self.assertCountEqual(keys, ITEMS.keys())
+        pygame.font.init()
+        self.addCleanup(ui.clear_text_cache)
+        screen = pygame.Surface((1280, 720))
+        session = SimpleNamespace(name="P1", lobby={}, status="", token="", leave=lambda: None)
+        panel = LobbyPanel(session, MatchRules())
+        panel.draw(screen, None, None, None)
+        panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (403, 514))
+        self.assertEqual(panel.page, "items")
+        panel.draw(screen, None, None, None)
+        panel.handle(key_event(pygame.KEYDOWN, pygame.K_TAB), (0, 0))
+        panel.handle(key_event(pygame.KEYDOWN, pygame.K_RIGHT), (0, 0))
+        panel.handle(key_event(pygame.KEYDOWN, pygame.K_RETURN), (0, 0))
+        self.assertEqual(panel.item_category, "Weapons")
+        panel.draw(screen, None, None, None)
+        panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (1093, 195))
+        self.assertEqual(panel.item_category, "Shift Orb")
+        panel.draw(screen, None, None, None)
+        panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), (1135, 104))
+        self.assertEqual(panel.page, "home")
+
     def test_audio_missing_assets_never_opens_the_mixer(self):
         with patch("pygame.mixer.init") as init:
             Audio(self.settings_path.parent / "missing-assets").start(Settings())
@@ -152,14 +187,14 @@ class PygameTests(unittest.TestCase):
             if len(reported) == 1:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_F4))
             elif len(reported) == 2:
-                click(365, 246)  # Local match setup.
+                click(200, 220)  # Local match setup.
             elif len(reported) == 3:
-                click(490, 252)  # Four players, still in setup.
-                click(710, 252)  # Four stocks.
-                click(900, 252)  # One minute.
+                click(355, 238)  # Four players, still in setup.
+                click(710, 575)  # Four stocks.
+                click(860, 575)  # One minute.
             elif len(reported) == 4:
-                click(372, 315)  # Switch P1 to Water.
-                click(900, 550)  # Start the configured match.
+                click(528, 310)  # Switch P1 to Water.
+                click(1090, 575)  # Start the configured match.
             elif len(reported) == 5:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_c))
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_KP4))
@@ -212,26 +247,79 @@ class PygameTests(unittest.TestCase):
         self.assertEqual(ticks[:3], [1, 1, 1])
         self.assertGreater(ticks[3], ticks[2])
 
-    def test_training_from_menu_uses_selected_damage_and_ignores_p2_input(self):
+    def test_training_dummy_damage_and_single_frame_advance(self):
         Settings(render_fps=0).save(self.settings_path)
         game = Game(self.settings_path, self.controls_path, self.settings_path.with_name("match.json"), start_in_menu=True)
         reported = []
 
         def flip():
             reported.append(game.simulation.snapshot())
-            points = {1: (900, 246), 2: (533, 385), 3: (894, 550)}
+            points = {1: (210, 433), 2: (412, 391), 3: (1090, 575)}
             if len(reported) in points:
                 pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=points[len(reported)]))
             elif len(reported) == 4:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_RIGHT))
+            elif len(reported) == 5:
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_ESCAPE))
+            elif len(reported) == 6:
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_PERIOD))
 
-        with (patch("core.game.perf_counter_ns", side_effect=range(0, 120_000_000, 20_000_000)),
+        with (patch("core.game.perf_counter_ns", side_effect=range(0, 180_000_000, 20_000_000)),
               patch("pygame.display.flip", side_effect=flip)):
-            game.run(frame_limit=5)
+            game.run(frame_limit=8)
 
         self.assertTrue(game.simulation.rules.training)
         self.assertEqual(reported[-1].fighters[1].damage, 25)
-        self.assertEqual(reported[-1].fighters[1].x, reported[-2].fighters[1].x)
+        self.assertEqual(reported[-1].fighters[1].x, reported[3].fighters[1].x)
+        paused_at = reported[4].tick
+        self.assertEqual([snapshot.tick for snapshot in reported[5:]], [paused_at, paused_at + 1, paused_at + 1])
+
+    def test_training_pause_can_spawn_any_category_and_charge_before_resuming(self):
+        Settings(render_fps=0).save(self.settings_path)
+        game = Game(self.settings_path, self.controls_path, start_in_menu=True)
+        states = []
+
+        def flip():
+            states.append(game.simulation.snapshot())
+            click = {1: (210, 433), 2: (1090, 575), 4: (850, 325), 5: (455, 253),
+                     6: (285, 323), 7: (850, 385)}.get(len(states))
+            if click:
+                pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=click))
+            elif len(states) == 3:
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_ESCAPE))
+
+        with (patch("core.game.perf_counter_ns", side_effect=range(0, 200_000_000, 20_000_000)),
+              patch("pygame.display.flip", side_effect=flip)):
+            game.run(frame_limit=8)
+        self.assertEqual(states[-1].tick, states[2].tick)
+        self.assertEqual([item.kind for item in states[-1].items], ["blade"])
+        self.assertTrue(states[-1].fighters[0].awakening)
+
+    def test_arcade_menu_starts_a_cpu_match_and_win_advances_to_next_arena(self):
+        Settings(render_fps=0).save(self.settings_path)
+        game = Game(self.settings_path, self.controls_path, start_in_menu=True)
+        reported = []
+
+        def flip():
+            reported.append((game.simulation.stage.id, game.simulation.snapshot()))
+            click = {1: (188, 570), 2: (1090, 575)}.get(len(reported))
+            if click:
+                pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=click))
+            if len(reported) == 4:
+                opponent = game.simulation.fighters[1]
+                opponent.stocks = 1
+                opponent.y = game.simulation.stage.blast_bottom + 10
+            if len(reported) == 5:
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_RETURN))
+
+        with (patch("core.arcade.MATCH_COUNTDOWN", 0),
+              patch("core.game.perf_counter_ns", side_effect=range(0, 160_000_000, 20_000_000)),
+              patch("pygame.display.flip", side_effect=flip)):
+            game.run(frame_limit=6)
+        self.assertLess(reported[3][1].fighters[1].x, reported[2][1].fighters[1].x)
+        self.assertEqual(reported[4][1].result.winner, 0)
+        self.assertEqual(reported[5][0], "volcanic")
+        self.assertEqual(reported[5][1].fighters[1].character_id, "earth")
 
     def test_enter_rematches_after_drawing_results(self):
         settings = Settings(resolution=(960, 540), render_fps=0)

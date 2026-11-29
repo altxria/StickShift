@@ -7,6 +7,7 @@ from controls.state import Button, InputState
 from gameplay.attacks import Action, AttackAction, Strike
 from gameplay.fighter import Fighter
 from gameplay.hitboxes import Box, sweep_time
+from gameplay.ledge import tick_ledge, try_grab
 from gameplay.physics import move_body
 from gameplay.projectiles import Projectile
 from stages.base import Stage
@@ -14,7 +15,7 @@ from stages.base import Stage
 DODGE_TICKS = 17
 BREAK_TICKS = 65
 PARRY_WINDOW = 2
-TIMED = {Action.DODGE, Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG}
+TIMED = {Action.DODGE, Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG, Action.LEDGE_HANG, Action.LEDGE_CLIMB}
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class ProjectilePose:
     owner: int
     box: Box
     facing: int
+    kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class Contact:
     shielded: bool
     position: tuple[float, float]
     melee: bool
+    area: bool = False
 
 
 def dodge_invincible(fighter: Fighter) -> bool:
@@ -79,17 +82,21 @@ class Combat:
         self.projectiles: list[Projectile] = []
         self.hitboxes: list[tuple[int, Box]] = []
         self.effects: list[Effect] = []
+        self.items = None
 
     def step(self, fighters: list[Fighter], inputs: tuple[InputState, ...], active: list[int], stage: Stage,
              tick: int, damage_multiplier: float, knockback_multiplier: float) -> None:
         self.effects.clear()
         self.hitboxes.clear()
-        frozen = {i for i in active if fighters[i].combat.hitlag > 0}
+        if self.items:
+            inputs, stage = self.items.prepare(self, fighters, inputs, active, stage, tick)
+        frozen = {i for i in active if fighters[i].combat.hitlag > 0 or fighters[i].combat.freeze_ticks > 0}
         for index in active:
             fighter = fighters[index]
             state = fighter.combat
             state.frost_ticks = max(0, state.frost_ticks - 1)
             state.frost_immunity = max(0, state.frost_immunity - 1)
+            state.freeze_ticks = max(0, state.freeze_ticks - 1)
             state.parry_cooldown = max(0, state.parry_cooldown - 1)
             state.barrier_cooldown = max(0, state.barrier_cooldown - 1)
             if state.barrier_ticks:
@@ -97,9 +104,9 @@ class Combat:
                 if not state.barrier_ticks:
                     state.barrier = None
             if index in frozen:
-                state.hitlag -= 1
+                state.hitlag = max(0, state.hitlag - 1)
             else:
-                self._move_fighter(index, fighter, inputs[index], stage)
+                self._move_fighter(index, fighter, inputs[index], stage, fighters, active)
 
         for index in active:
             state = fighters[index].combat
@@ -113,12 +120,19 @@ class Combat:
             for i in active if not fighters[i].invincibility_ticks and not dodge_invincible(fighters[i])
         }
         contacts = self._melee_contacts(fighters, active, frozen, targets)
-        contacts.extend(self._move_projectiles(stage, targets))
+        contacts.extend(self._move_projectiles(stage, targets, fighters, active))
+        if self.items:
+            contacts.extend(self.items.area_contacts(fighters, active, targets, self.hitboxes, self.projectiles))
 
         self._resolve(fighters, contacts, tick, damage_multiplier, knockback_multiplier)
+        if self.items:
+            self.effects.extend(Effect(*event) for event in self.items.events)
+            self.items.events.clear()
 
-    def _move_fighter(self, index: int, fighter: Fighter, controls: InputState, stage: Stage) -> None:
+    def _move_fighter(self, index: int, fighter: Fighter, controls: InputState, stage: Stage, fighters, active) -> None:
         state = fighter.combat
+        if tick_ledge(fighter, controls, stage.main):
+            return
         if state.action in TIMED and state.remaining == 0:
             if state.action == Action.SHIELD_BREAK:
                 state.guard = max(state.guard, 35.0)
@@ -146,9 +160,13 @@ class Combat:
             if shield_held and fighter.grounded:
                 state.enter(Action.SHIELD)
                 state.shield_age = 0 if controls.just_pressed(Button.SHIELD) else PARRY_WINDOW
-            elif controls.just_pressed(Button.ATTACK) or controls.just_pressed(Button.SPECIAL):
+            elif controls.just_pressed(Button.ATTACK | Button.SPECIAL) or (
+                self.items and controls.just_pressed(Button.AWAKEN) and self.items.inventory[index].awakening
+            ):
                 key, facing = _pick_attack(fighter, controls)
-                definition = fighter.character.attacks[key]
+                special = controls.just_pressed(Button.SPECIAL)
+                definition = (self.items.choose_attack(index, fighter, key, controls.just_pressed(Button.AWAKEN), special)
+                              if self.items else fighter.character.attacks[key])
                 if ((not definition.ground_only or fighter.grounded)
                         and (not definition.recovery_move or state.recovery_available)
                         and (not definition.barrier or not state.barrier_cooldown)):
@@ -156,6 +174,8 @@ class Combat:
                         fighter.facing = facing
                     state.enter(Action.ATTACK)
                     state.attack = AttackAction(definition, facing, controls.horizontal)
+                    if self.items:
+                        self.items.commit_attack(index, definition, special)
                     fighter.invincibility_ticks = 0  # Spawn protection ends when you attack.
                     fighter.jump_buffer = 0
 
@@ -213,6 +233,13 @@ class Combat:
 
         was_grounded = fighter.grounded
         fighter.move(controls, stage, locked=state.action != Action.READY, gravity_scale=gravity_scale)
+        edge = stage.main
+        if (not fighter.grounded and not fighter.ledge_used and (fighter.x < edge.x or fighter.x > edge.right)
+                and edge.y + 6 <= fighter.y <= edge.y + 58):
+            occupied = {fighters[i].ledge_side for i in active if i != index and fighters[i].combat.action in (Action.LEDGE_HANG, Action.LEDGE_CLIMB)}
+            if try_grab(fighter, controls, edge, occupied):
+                self.effects.append(Effect("land_dust", fighter.x, edge.y + 2, index))
+                return
         if fighter.grounded:
             state.air_dodge_available = True
             state.recovery_available = True
@@ -223,12 +250,18 @@ class Combat:
 
         attack = state.attack
         if attack and attack.frame == attack.definition.startup:
-            self._activate(index, fighter, attack, stage)
+            self._activate(index, fighter, attack, stage, fighters, active)
 
-    def _activate(self, index: int, fighter: Fighter, attack: AttackAction, stage: Stage) -> None:
+    def _activate(self, index: int, fighter: Fighter, attack: AttackAction, stage: Stage, fighters, active) -> None:
         move = attack.definition
         if move.ground_only and not fighter.grounded:
             return
+        if self.items and move.behavior:
+            self.items.activate(index, fighter, move, stage, fighters, active)
+        cue = ("special" if move.animation.endswith("special") else "air_attack" if move.animation.endswith("air")
+               else "heavy" if move.startup >= 8 or move.strike.damage >= 12 else "attack")
+        if move.behavior != "awakening" and not move.projectile:
+            self.effects.append(Effect(cue, fighter.x, fighter.y - 30, index))
         if move.barrier:
             fighter.combat.barrier = move.barrier
             fighter.combat.barrier_ticks = move.barrier.duration
@@ -252,6 +285,7 @@ class Combat:
     def _melee_contacts(self, fighters: list[Fighter], active: list[int], frozen: set[int],
                         targets: dict[int, tuple[Box, bool]]) -> list[Contact]:
         contacts = []
+        attacks = []
         for index in active:
             fighter = fighters[index]
             attack = fighter.combat.attack
@@ -260,6 +294,8 @@ class Combat:
             if attack.definition.ground_only and not fighter.grounded:
                 continue
             boxes = tuple(box.at(fighter.x, fighter.y, attack.facing) for box in attack.definition.hitboxes)
+            if self.items and self.items.pickups:
+                attacks.append((index, attack, boxes))
             self.hitboxes.extend((index, box) for box in boxes)
             for target, (hurtbox, shielded) in targets.items():
                 if target == index or target in attack.hit_targets:
@@ -271,13 +307,26 @@ class Combat:
                         facing = 1 if hurtbox.center[0] > fighter.x else -1
                     contacts.append(Contact(index, target, attack.definition.strike, facing, shielded,
                                             hurtbox.center, True))
+        if attacks:
+            self.items.hit_pickups(attacks, (), active)
         return contacts
 
-    def _move_projectiles(self, stage: Stage, targets: dict[int, tuple[Box, bool]]) -> list[Contact]:
+    def _move_projectiles(self, stage: Stage, targets: dict[int, tuple[Box, bool]], fighters, active) -> list[Contact]:
         contacts = []
         surviving = []
         for projectile in self.projectiles:
             dx = projectile.definition.speed * projectile.facing
+            spec = projectile.definition
+            age = spec.lifetime - projectile.remaining
+            if spec.return_tick and age >= spec.return_tick:
+                owner = fighters[projectile.owner]
+                if age == spec.return_tick:
+                    projectile.hit_targets.clear()
+                if abs(owner.x - projectile.x) < 16 and abs(owner.y - 32 - projectile.y) < 22:
+                    continue
+                projectile.facing = 1 if owner.x >= projectile.x else -1
+                dx = max(-spec.speed, min(spec.speed, owner.x - projectile.x))
+                projectile.vertical_speed = max(-8, min(8, (owner.y - 32 - projectile.y) / 5))
             projectile.vertical_speed += projectile.definition.gravity
             dy = projectile.vertical_speed
             wall = projectile.stage_contact(stage, dx, dy)
@@ -290,21 +339,51 @@ class Combat:
                     potential.append((time, index, shielded))
             for time, target, shielded in sorted(potential):
                 point = (projectile.x + dx * time, projectile.y + dy * time)
+                if self.items and self.items.has(target, "mirror") and projectile.reflected < 3:
+                    projectile.owner = target
+                    projectile.reflected += 1
+                    projectile.facing *= -1
+                    projectile.ground_edge = None
+                    projectile.hit_targets.clear()
+                    projectile.x, projectile.y = point
+                    projectile.remaining -= 1
+                    if projectile.remaining:
+                        surviving.append(projectile)
+                    break
+                if self.items and spec.payload:
+                    self.items.project_impact(projectile, *point, target if not shielded else None)
+                    if spec.payload != "glacial":
+                        break
                 contacts.append(Contact(projectile.owner, target, projectile.definition.strike, projectile.facing,
                                         shielded, point, False))
                 projectile.hit_targets.add(target)
                 if not projectile.definition.piercing:
                     break
-            if potential and not projectile.definition.piercing:
+            if self.items and self.items.pickups:
+                reach = min([1.0] + ([wall] if wall is not None else []) + ([potential[0][0]] if potential and not spec.piercing else []))
+                self.items.hit_pickups((), ((projectile, dx * reach, dy * reach),), active)
+            if potential and (not spec.piercing or surviving and surviving[-1] is projectile):
                 continue
             if wall is not None:
                 self.effects.append(Effect("impact", projectile.x + dx * wall, projectile.y + dy * wall,
                                            projectile.owner, 0.65))
+                if spec.bounces > projectile.bounced and dy > 0:
+                    projectile.bounced += 1
+                    projectile.x += dx * max(0, wall - .01)
+                    projectile.y += dy * max(0, wall - .01)
+                    projectile.vertical_speed = -max(4, dy * .65)
+                    projectile.remaining -= 1
+                    if projectile.remaining:
+                        surviving.append(projectile)
+                elif self.items and spec.payload:
+                    self.items.project_impact(projectile, projectile.x + dx * wall, projectile.y + dy * wall)
                 continue
             projectile.x, projectile.y = projectile.x + dx, projectile.y + dy
             projectile.remaining -= 1
             if projectile.remaining > 0 and not stage.outside_blast_zone(projectile.x, projectile.y):
                 surviving.append(projectile)
+            elif self.items and spec.payload and not stage.outside_blast_zone(projectile.x, projectile.y):
+                self.items.project_impact(projectile, projectile.x, projectile.y)
         self.projectiles = surviving
         return contacts
 
@@ -341,9 +420,15 @@ class Combat:
                 continue
 
             barrier = state.barrier
+            if self.items and self.items.has(index, "spirit"):
+                del self.items.inventory[index].buffs["spirit"]
+                self.effects.append(Effect("barrier_block", *hits[0].position, index, 1.4))
+                hits = hits[1:]
+                if not hits:
+                    continue
             if barrier:
                 # A barrier stops the first projectile to connect. Only regular shield drains guard.
-                absorbed = next((hit for hit in hits if not hit.melee), None)
+                absorbed = next((hit for hit in hits if not hit.melee and not hit.area), None)
                 if absorbed is not None:
                     state.barrier = None
                     state.barrier_ticks = 0
@@ -353,12 +438,16 @@ class Combat:
                         continue
             for hit in hits:
                 damage = hit.strike.damage * damage_multiplier
+                if self.items:
+                    damage *= (1.36 if self.items.has(hit.source, "berserker") else 1) * (1.28 if self.items.has(index, "berserker") else 1)
                 if barrier and hit.melee:
                     damage *= barrier.melee_damage
                 target.damage += damage
                 target.damage_received += damage
                 fighters[hit.source].damage_dealt += damage
-            frost = max(hit.strike.frost_ticks for hit in hits)
+            freeze = max(hit.strike.freeze_ticks for hit in hits) if not state.frost_immunity else 0
+            state.freeze_ticks = freeze
+            frost = max(freeze, *(hit.strike.frost_ticks for hit in hits))
             if frost and not state.frost_immunity:
                 state.frost_ticks = frost
                 state.frost_immunity = frost + 75
@@ -376,14 +465,14 @@ class Combat:
                 self.effects.append(Effect("armor", target.x, target.y - 33, index))
                 continue
             angle = radians(hit.strike.angle)
-            target.horizontal_speed = cos(angle) * power * hit.facing
-            target.vertical_speed = -sin(angle) * power
+            target.horizontal_speed = cos(angle) * power * hit.facing * (-1 if hit.strike.pull else 1) if not freeze else 0
+            target.vertical_speed = -sin(angle) * power if not freeze else 0
             if target.grounded and target.vertical_speed > 0:
                 target.vertical_speed *= -0.45  # Bounce grounded targets instead of burying them.
             target.variable_jump = target.fast_falling = False
             target.coyote_left = target.jump_buffer = target.land_ticks = 0
             stun = max(impact.strike.hitstun for impact in hits) + min(42, round(power * 0.8))
-            state.enter(Action.HITSTUN, stun)
+            state.enter(Action.HITSTUN, 2 if freeze else stun)
             state.hitlag = max(state.hitlag, *(impact.strike.hitlag for impact in hits))
             state.last_hitter, state.last_hit_tick = hit.source, tick
             self.effects.append(Effect("hit", *hit.position, hit.source, min(2.5, 0.7 + power / 17)))

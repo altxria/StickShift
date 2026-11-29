@@ -7,15 +7,16 @@ import pygame
 from core.config import ASSET_DIR
 
 logger = logging.getLogger(__name__)
-CUES = frozenset(("hit", "block", "parry", "ko", "cast", "shield_break", "vent_hit"))
+CUES = frozenset(("attack", "heavy", "air_attack", "special", "hit", "block", "parry", "ko", "cast",
+                  "shield_break", "vent_hit", "item", "awakening"))
 
 
 class Audio:
     def __init__(self, root=ASSET_DIR) -> None:
         self.files = {name: root / "sounds" / f"{name}.ogg" for name in CUES
                       if (root / "sounds" / f"{name}.ogg").is_file()}
-        self.music = root / "music" / "battlefield.ogg"
-        self.playlist = self.music.is_file()
+        self.playlist = {path.stem: path for path in (root / "music").glob("*.ogg")}
+        self.track = None
         self.sounds = {}
         self.started = False
         self.attempted = False
@@ -37,12 +38,19 @@ class Audio:
             except (OSError, pygame.error) as error:
                 logger.warning("Skipping %s: %s", path.name, error)
         self.apply_volume(settings)
-        if self.playlist:
+
+    def music(self, track):
+        if not self.started or track == self.track:
+            return
+        self.track = track
+        pygame.mixer.music.stop()
+        path = self.playlist.get(track)
+        if path:
             try:
-                pygame.mixer.music.load(str(self.music))
-                pygame.mixer.music.play(-1)
+                pygame.mixer.music.load(str(path))
+                pygame.mixer.music.play(-1, fade_ms=220)
             except (OSError, pygame.error) as error:
-                logger.warning("Skipping %s: %s", self.music.name, error)
+                logger.warning("Skipping %s: %s", path.name, error)
 
     def apply_volume(self, settings) -> None:
         if self.started:

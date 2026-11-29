@@ -18,6 +18,9 @@ class Projectile:
     vertical_speed: float = 0.0
     ground_edge: float | None = None
     hit_targets: set[int] = field(default_factory=set)
+    item_uid: int = 0
+    reflected: int = 0
+    bounced: int = 0
 
     @property
     def box(self) -> Box:
@@ -27,7 +30,7 @@ class Projectile:
     def stage_contact(self, stage: Stage, dx: float, dy: float) -> float | None:
         box = self.box
         hits = []
-        if self.ground_edge is not None:
+        if self.ground_edge is not None and dx:
             edge_time = (self.ground_edge - self.x) / dx
             if 0 <= edge_time <= 1:
                 hits.append(edge_time)

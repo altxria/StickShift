@@ -15,6 +15,8 @@ class Strike:
     hitstun: int
     hitlag: int
     frost_ticks: int = 0
+    freeze_ticks: int = 0
+    pull: bool = False
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,9 @@ class ProjectileSpec:
     piercing: bool = False
     vertical_speed: float = 0.0
     ground_wave: bool = False
+    return_tick: int = 0
+    bounces: int = 0
+    payload: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,7 @@ class Attack:
     effect: str = ""
     radial: bool = False
     armor: float = 0.0  # Maximum incoming launch power resisted during active frames.
+    behavior: str = ""
 
     @property
     def total_frames(self) -> int:
@@ -111,6 +117,8 @@ class Action(StrEnum):
     HITSTUN = "hitstun"
     SHIELD_BREAK = "shield_break"
     LANDING_LAG = "landing_lag"
+    LEDGE_HANG = "ledge_hang"
+    LEDGE_CLIMB = "ledge_climb"
 
 
 @dataclass
@@ -120,6 +128,7 @@ class AttackAction:
     direction: int = 0
     frame: int = -1
     hit_targets: set[int] = field(default_factory=set)
+    hit_items: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -141,6 +150,7 @@ class CombatState:
     parry_cooldown: int = 0
     frost_ticks: int = 0
     frost_immunity: int = 0
+    freeze_ticks: int = 0
 
     def enter(self, action: Action, remaining: int = 0) -> None:
         self.action, self.remaining, self.attack = action, remaining, None

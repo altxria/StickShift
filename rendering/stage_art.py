@@ -1,6 +1,7 @@
 """Cached backdrop and surfaces for the four themed arenas."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from math import sin
 from random import Random
 
@@ -134,7 +135,9 @@ def _platform(world, platform: Platform, key, palette, rng, main):
             draw.ellipse(world, palette.trim, (px - 11, y + 9, 13, 5))
 
 
+@lru_cache(maxsize=8)
 def paint_stage(stage: Stage) -> pygame.Surface:
+    """Return shared, read-only arena art. Draw dynamic objects on a separate surface."""
     if stage.id not in PALETTES:
         return paint_battlefield(stage)
     palette = PALETTES[stage.id]

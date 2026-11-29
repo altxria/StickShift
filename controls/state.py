@@ -15,6 +15,7 @@ class Button(IntFlag):
     SPECIAL = auto()
     SHIELD = auto()
     GRAB = auto()
+    AWAKEN = auto()
 
 
 @dataclass(frozen=True)

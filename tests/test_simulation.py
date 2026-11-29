@@ -1,7 +1,7 @@
 import unittest
 
 from controls.state import Button, InputState
-from core.clock import FixedStepClock
+from core.clock import FixedStepClock, FramePacer
 from core.match import MatchResult, MatchRules
 from core.simulation import Simulation
 from gameplay.fighter import Motion, MovementStats
@@ -14,6 +14,14 @@ DOWN = InputState(held=Button.DOWN)
 
 
 class ClockTests(unittest.TestCase):
+    def test_render_limiter_recovers_sleep_overshoot_instead_of_accumulating_it(self):
+        pacer = FramePacer()
+        now = 0.0
+        for _ in range(120):
+            delay = pacer.delay(60, now, now + 0.002)
+            now += 0.002 + delay + 0.002
+        self.assertAlmostEqual(now, 2.002, places=5)
+
     def test_different_render_schedules_produce_sixty_ticks_per_second(self):
         for frame_times in ([10_000_000] * 100, [25_000_000] * 40, [5_000_000, 35_000_000] * 25):
             with self.subTest(frame_time=frame_times[0]):
@@ -116,7 +124,7 @@ class SimulationTests(unittest.TestCase):
         self.first.y = 340.0
         self.first.grounded = False
         self.first.vertical_speed = 1.0
-        self.sim.step((DOWN, IDLE))
+        self.sim.step((InputState(held=Button.DOWN, pressed=Button.DOWN), IDLE))
         self.assertEqual(self.first.motion, Motion.FAST_FALL)
         self.assertGreater(self.first.vertical_speed, 1 + self.first.stats.gravity)
         self.sim.step((IDLE, IDLE))
@@ -126,6 +134,19 @@ class SimulationTests(unittest.TestCase):
             if self.first.grounded:
                 break
         self.assertEqual(self.first.y, self.sim.stage.floating[0].y)
+        self.assertFalse(self.first.fast_falling)
+
+    def test_holding_down_into_offstage_recovery_does_not_fast_fall(self):
+        self.first.x = self.sim.stage.main.x - 45
+        self.first.y = self.sim.stage.main.y + 20
+        self.first.grounded = False
+        self.first.vertical_speed = 1
+        for _ in range(8):
+            self.sim.step((DOWN, IDLE))
+        self.assertFalse(self.first.fast_falling)
+        self.assertAlmostEqual(self.first.vertical_speed, 1 + 8 * self.first.stats.gravity)
+        self.sim.step((InputState(held=Button.DOWN, released=Button.NONE, pressed=Button.JUMP), IDLE))
+        self.assertLess(self.first.vertical_speed, 0)
         self.assertFalse(self.first.fast_falling)
 
     def test_tap_down_during_a_single_tick_also_drops(self):

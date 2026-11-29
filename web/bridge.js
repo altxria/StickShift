@@ -37,6 +37,12 @@
       try { (session ? sessionStorage : localStorage).setItem("stickshift/" + key, value); }
       catch (_) { /* Storage may be disabled. */ }
     },
+    gamepads() {
+      const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+      return JSON.stringify(pads.filter(pad => pad && pad.mapping === "standard").slice(0, 4).map(pad => [
+        pad.index, pad.buttons.flatMap((button, index) => button.pressed ? [index] : []), pad.axes[0] || 0, pad.axes[1] || 0
+      ]));
+    },
     ready() { document.documentElement.dataset.stickshift = "ready"; parent.postMessage("stickshift-ready", location.origin); },
     failed(trace) {
       console.error(trace);

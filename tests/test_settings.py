@@ -19,7 +19,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(Settings.load(self.path), Settings())
 
     def test_settings_round_trip(self):
-        settings = Settings((1600, 900), fullscreen=True, render_fps=0, show_fps=True)
+        settings = Settings((1600, 900), fullscreen=True, render_fps=0, show_fps=True, screen_shake=False)
         settings.save(self.path)
         self.assertEqual(Settings.load(self.path), settings)
 

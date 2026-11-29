@@ -9,12 +9,13 @@ from core.config import DATA_DIR
 from core.settings import read_json_object
 
 CONTROLS_PATH = DATA_DIR / "controls.json"
-RESERVED_KEYS = {pygame.K_ESCAPE, pygame.K_F2, pygame.K_F3, pygame.K_F4, pygame.K_F11, pygame.K_RETURN, pygame.K_KP_ENTER}
+RESERVED_KEYS = {pygame.K_ESCAPE, pygame.K_F2, pygame.K_F3, pygame.K_F4, pygame.K_F11,
+                 pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_PERIOD}
 DEFAULTS = (
-    dict(left="a", right="d", up="w", down="s", jump="w", attack="f", special="g", shield="h", grab="r"),
-    dict(left="left", right="right", up="up", down="down", jump="up", attack="j", special="k", shield="l", grab="u"),
-    dict(left="z", right="c", up="x", down="v", jump="x", attack="b", special="n", shield="m", grab="t"),
-    dict(left="[4]", right="[6]", up="[8]", down="[5]", jump="[8]", attack="[1]", special="[2]", shield="[3]", grab="[7]"),
+    dict(left="a", right="d", up="w", down="s", jump="w", attack="f", special="g", shield="h", grab="r", awaken="q"),
+    dict(left="left", right="right", up="up", down="down", jump="up", attack="j", special="k", shield="l", grab="u", awaken="o"),
+    dict(left="z", right="c", up="x", down="v", jump="x", attack="b", special="n", shield="m", grab="t", awaken="/"),
+    dict(left="[4]", right="[6]", up="[8]", down="[5]", jump="[8]", attack="[1]", special="[2]", shield="[3]", grab="[7]", awaken="[0]"),
 )
 
 
@@ -27,7 +28,7 @@ def load_bindings(path: Path = CONTROLS_PATH, count: int = 2) -> tuple[dict[Butt
             overrides = {}
         player = {}
         for action, default in defaults.items():
-            key_name = overrides.get(action)
+            key_name = overrides.get("item", overrides.get(action)) if action == "grab" else overrides.get(action)
             try:
                 key = pygame.key.key_code(key_name) if isinstance(key_name, str) else None
             except ValueError:

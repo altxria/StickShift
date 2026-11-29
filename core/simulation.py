@@ -11,6 +11,7 @@ from gameplay.attacks import Action
 from gameplay.combat import Combat, Effect, ProjectilePose, dodge_invincible, shield_box
 from gameplay.fighter import Fighter, Motion
 from gameplay.hitboxes import Box
+from gameplay.items import ItemPose, Items
 from stages.base import Stage
 from stages.battlefield import BATTLEFIELD
 
@@ -51,6 +52,11 @@ class FighterPose:
     barrier_cooldown: int = 0
     eliminated_tick: int | None = None
     frost_ticks: int = 0
+    held_item: str = ""
+    item_charges: int = 0
+    item_buffs: tuple[str, ...] = ()
+    awakening: bool = False
+    item_size: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ class Snapshot:
     effects: tuple[Effect, ...] = ()
     countdown_ticks: int = 0
     hazard_phase: str = ""
+    items: tuple[ItemPose, ...] = ()
 
 
 class Simulation:
@@ -82,6 +89,7 @@ class Simulation:
         self.result: MatchResult | None = None
         self.remaining_ticks = self.rules.duration_seconds * SIMULATION_HZ or None
         self.combat = Combat()
+        self.items = self.combat.items = Items(self.rules, len(self.lineup))
         self.eliminated_at: dict[int, int] = {}
         self.vent_hits: set[int] = set()
         self.fighters = [Fighter(x, y, self._spawn_facing(index), self.lineup[index], stocks=self.rules.stocks)
@@ -117,6 +125,12 @@ class Simulation:
         for index in active:
             fighter = self.fighters[index]
             if self.stage.outside_blast_zone(fighter.x, fighter.y):
+                if self.items.protect_stock(index):
+                    damage = fighter.damage
+                    self._respawn(index)
+                    fighter.damage = damage
+                    self.combat.effects.append(Effect("item", fighter.x, fighter.y - 32, index))
+                    continue
                 if self.rules.training:
                     self._respawn(index)
                     continue
@@ -128,6 +142,7 @@ class Simulation:
                 fighter.falls += 1
                 fighter.invincibility_ticks = 0
                 fighter.damage = 0.0
+                self.items.clear(index)
                 if fighter.stocks:
                     fighter.respawn_ticks = self.rules.respawn_ticks
                     if not fighter.respawn_ticks:
@@ -170,6 +185,7 @@ class Simulation:
             self.combat.effects.append(Effect("vent_hit", fighter.x, fighter.y - 25, index))
 
     def _respawn(self, index: int) -> None:
+        self.items.clear(index)
         self.fighters[index].respawn(self.stage.spawns[index], self._spawn_facing(index), self.rules.invincibility_ticks)
 
     def _check_result(self) -> None:
@@ -187,6 +203,7 @@ class Simulation:
         poses = []
         for index, fighter in enumerate(self.fighters):
             state = fighter.combat
+            inventory = self.items.inventory[index]
             attack = state.attack
             onstage = fighter.stocks and not fighter.respawn_ticks
             poses.append(FighterPose(
@@ -205,11 +222,13 @@ class Simulation:
                 barrier_ticks=state.barrier_ticks, barrier_cooldown=state.barrier_cooldown,
                 eliminated_tick=self.eliminated_at.get(index),
                 frost_ticks=state.frost_ticks,
+                held_item=inventory.held, item_charges=inventory.charges, item_buffs=tuple(inventory.buffs),
+                awakening=inventory.awakening, item_size=fighter.item_size,
                 hurtbox=fighter.hurtbox if onstage else None,
                 guard_box=shield_box(fighter) if onstage and state.action == Action.SHIELD else None,
                 dodge_invincible=dodge_invincible(fighter), velocity=(fighter.horizontal_speed, fighter.vertical_speed),
                 damage_dealt=fighter.damage_dealt, damage_received=fighter.damage_received, knockouts=fighter.knockouts,
             ))
-        projectiles = tuple(ProjectilePose(shot.owner, shot.box, shot.facing) for shot in self.combat.projectiles)
+        projectiles = tuple(ProjectilePose(shot.owner, shot.box, shot.facing, shot.definition.payload) for shot in self.combat.projectiles)
         return Snapshot(self.tick, tuple(poses), self.remaining_ticks, self.result, projectiles,
-                        tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks, self._hazard_phase())
+                        tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks, self._hazard_phase(), self.items.poses())

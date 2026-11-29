@@ -38,6 +38,7 @@ class Settings:
     show_hitboxes: bool = False
     dynamic_camera: bool = True
     particles: bool = True
+    screen_shake: bool = True
     master_volume: int = 85
     music_volume: int = 65
     effects_volume: int = 85
@@ -71,6 +72,7 @@ class Settings:
         show_hitboxes = values.get("show_hitboxes")
         dynamic_camera = values.get("dynamic_camera")
         particles = values.get("particles")
+        screen_shake = values.get("screen_shake")
 
         def volume(key: str) -> int:
             value = values.get(key)
@@ -84,6 +86,7 @@ class Settings:
             show_hitboxes=show_hitboxes if isinstance(show_hitboxes, bool) else defaults.show_hitboxes,
             dynamic_camera=dynamic_camera if isinstance(dynamic_camera, bool) else defaults.dynamic_camera,
             particles=particles if isinstance(particles, bool) else defaults.particles,
+            screen_shake=screen_shake if isinstance(screen_shake, bool) else defaults.screen_shake,
             master_volume=volume("master_volume"), music_volume=volume("music_volume"),
             effects_volume=volume("effects_volume"),
         )
