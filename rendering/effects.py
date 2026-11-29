@@ -118,7 +118,8 @@ class Effects:
         self.bursts.extend((tick, effect) for effect in effects)
         del self.bursts[:-48]
 
-    def draw(self, world: pygame.Surface, tick: int, alpha: float, lineup: tuple[Character, ...]) -> None:
+    def draw(self, world: pygame.Surface, tick: int, alpha: float, lineup: tuple[Character, ...],
+             particles: bool = True) -> None:
         self.bursts = [(start, event) for start, event in self.bursts if tick - start <= 18]
         for start, effect in self.bursts:
             if start > tick:
@@ -137,7 +138,7 @@ class Effects:
             radius = round((8 + 28 * progress) * effect.strength)
             if effect.kind != "dodge":
                 draw.circle(world, color, center, radius, 2)
-            count = 11 if effect.kind in ("hit", "ko", "break") else 6
+            count = (11 if effect.kind in ("hit", "ko", "break") else 6) if particles else 0
             for index in range(count):
                 angle = (index / count + start * 0.023) * tau
                 distance = radius * (1.1 if index % 2 else 1.5)

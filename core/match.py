@@ -7,6 +7,7 @@ from core.config import DATA_DIR
 from core.settings import read_json_object
 
 MATCH_PATH = DATA_DIR / "match.json"
+MATCH_COUNTDOWN = 180
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,8 @@ class MatchRules:
     invincibility_ticks: int = 120
     damage_multiplier: float = 1.0
     knockback_multiplier: float = 1.0
+    countdown_ticks: int = 0
+    training: bool = False
 
     @classmethod
     def load(cls, path: Path = MATCH_PATH) -> "MatchRules":

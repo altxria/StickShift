@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import AsyncExitStack
 import unittest
+from unittest.mock import patch
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
@@ -8,12 +9,22 @@ from websockets.exceptions import ConnectionClosed
 
 from controls.state import Button, InputState
 from core.simulation import Simulation
-from multiplayer.client import OnlineSession
+from multiplayer.client import ONLINE_UNAVAILABLE, OnlineSession
 from multiplayer.protocol import SERVER_LIMIT, client_message, decode, encode, input_fields, pack_snapshot, unpack_snapshot
 from multiplayer.server import MatchServer
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_unconfigured_browser_room_actions_report_unavailable_instead_of_requesting_an_endpoint(self):
+        with patch("multiplayer.client.configured_url", return_value=""), patch("multiplayer.client.stored", return_value="old-server"):
+            client = OnlineSession()
+        self.assertEqual(client.url, "")
+        client.request("create", name="Host")
+        self.assertEqual(client.status, ONLINE_UNAVAILABLE)
+        client.list_rooms()
+        self.assertEqual(client.status, ONLINE_UNAVAILABLE)
+        self.assertIsNone(client.transport)
+
     def test_snapshot_round_trip(self):
         sim = Simulation()
         sim.step((InputState(pressed=Button.ATTACK), InputState()))
@@ -92,6 +103,9 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
         initial = await asyncio.gather(*(self.next(socket, "state") for socket in clients))
         self.assertTrue(all(message == initial[0] for message in initial))
         self.assertEqual([p["stocks"] for p in initial[0]["state"]["fighters"]], [2] * 4)
+        self.assertEqual(initial[0]["state"]["countdown_ticks"], 180)
+        countdown_end = await self.next(host, "state", lambda m: m["state"]["countdown_ticks"] == 0)
+        self.assertEqual(countdown_end["state"]["remaining_ticks"], 3600)
         await clients[2].send(encode("input", match=1, seq=2, **input_fields(InputState(held=Button.LEFT))))
         await clients[2].send(encode("input", match=1, seq=1, **input_fields(InputState(held=Button.RIGHT))))
         moved = await self.next(host, "state", lambda m: m["ack"][2] == 2)
@@ -150,6 +164,24 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
         await fresh.send(encode("rematch"))
         start = await self.next(fresh, "state", lambda m: m["match"] == 2)
         self.assertIsNone(start["state"]["result"])
+
+    async def test_host_can_return_everyone_to_lobby_after_results(self):
+        clients, _ = await self.room(2)
+        host, guest = clients
+        # A short countdown and timer keep the test focused on the result transition.
+        from dataclasses import replace
+
+        room = next(iter(self.app.rooms.values()))
+        room.rules = replace(room.rules, countdown_ticks=0, duration_seconds=1)
+        for socket in clients:
+            await socket.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda m: all(p["ready"] for p in m["players"]))
+        await host.send(encode("start"))
+        await self.next(host, "state", lambda m: m["state"]["result"] is not None)
+        await host.send(encode("back_lobby"))
+        lobby = await self.next(guest, "lobby", lambda m: m["match"] == 1 and not m["running"])
+        self.assertEqual(len(lobby["players"]), 2)
+        self.assertFalse(any(p["ready"] for p in lobby["players"]))
 
     async def test_desktop_transport_can_create_and_ping_the_server(self):
         from time import monotonic

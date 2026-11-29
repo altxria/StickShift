@@ -3,5 +3,7 @@
   "fullscreen": false,
   "render_fps": 60,
   "show_fps": false,
-  "show_hitboxes": false
+  "show_hitboxes": false,
+  "dynamic_camera": true,
+  "particles": true
 }

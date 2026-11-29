@@ -13,12 +13,13 @@ from core.browser import IS_BROWSER, bridge
 from characters import ROSTER
 from core.clock import FixedStepClock
 from core.config import TITLE, VIEW_SIZE
-from core.match import MATCH_PATH, MatchRules
+from controls.state import InputState
+from core.match import MATCH_COUNTDOWN, MATCH_PATH, MatchRules
 from core.settings import SETTINGS_PATH, Settings
 from core.simulation import Simulation
 from multiplayer.client import OnlineSession
 from rendering.lobby import LobbyPanel
-from rendering.renderer import Renderer, fit_view, present
+from rendering.renderer import RESULT_MENU, RESULT_REMATCH, Renderer, fit_view, present
 from stages.battlefield import battlefield_for
 
 logger = logging.getLogger(__name__)
@@ -26,10 +27,11 @@ logger = logging.getLogger(__name__)
 
 class Game:
     def __init__(self, settings_path: Path = SETTINGS_PATH, controls_path: Path = CONTROLS_PATH,
-                 match_path: Path = MATCH_PATH) -> None:
+                 match_path: Path = MATCH_PATH, *, start_in_menu: bool = False) -> None:
         self.settings_path = settings_path
         self.controls_path = controls_path
         self.settings = Settings.load(settings_path)
+        self.start_in_menu = start_in_menu or IS_BROWSER
         self.simulation = Simulation(rules=MatchRules.load(match_path))
 
     def _open_display(self) -> None:
@@ -44,6 +46,14 @@ class Game:
                 logger.warning("Fullscreen unavailable; using a window: %s", error)
                 self.settings = replace(self.settings, fullscreen=False)
         pygame.display.set_mode(self.settings.resolution, pygame.RESIZABLE)
+
+    def apply_settings(self, settings: Settings) -> Settings:
+        display_changed = (self.settings.resolution, self.settings.fullscreen) != (settings.resolution, settings.fullscreen)
+        self.settings = settings
+        if display_changed and not IS_BROWSER:
+            self._open_display()
+        self.settings.save(self.settings_path)
+        return self.settings
 
     def run(self, frame_limit: int | None = None) -> None:
         asyncio.run(self.run_async(frame_limit))
@@ -72,12 +82,20 @@ class Game:
         renderer.advance_animations(current)
         last_frame = perf_counter_ns()
         frames = 0
-        panel = LobbyPanel(self.online, self.simulation.rules, self.simulation.lineup)
-        local_running = not IS_BROWSER
+        running = True
+
+        def quit_game():
+            nonlocal running
+            running = False
+
+        panel = LobbyPanel(self.online, self.simulation.rules, self.simulation.lineup,
+                           settings=self.settings, save_settings=self.apply_settings, quit_game=quit_game)
+        local_running = not self.start_in_menu
         mode = "local" if local_running else "lobby"
         online_renderer = None
         online_match = 0
         online_draw_tick = -1
+        dummy_damage = 0
 
         def resume_local():
             nonlocal mode
@@ -86,14 +104,34 @@ class Game:
             panel.blur()
             keyboard.clear()
 
-        def start_local(rules, lineup):
-            nonlocal local_running, renderer, previous, current
-            self.simulation = Simulation(battlefield_for(len(lineup)), rules, lineup)
-            renderer = Renderer(self.simulation.stage, bindings, rules.stocks, lineup)
+        def restart_local():
+            nonlocal previous, current
+            self.simulation.restart()
+            if self.simulation.rules.training:
+                self.simulation.fighters[1].damage = dummy_damage
             previous = current = self.simulation.snapshot()
+            renderer.reset_animations()
             renderer.advance_animations(current)
-            local_running = True
+            renderer.effects.bursts.clear()
             resume_local()
+
+        def start_local(rules, lineup):
+            nonlocal local_running, renderer
+            stage = battlefield_for(len(lineup))
+            if rules.training:
+                stage = replace(stage, spawns=((546.0, float(stage.main.y)), (686.0, float(stage.main.y))))
+            self.simulation = Simulation(stage, rules, lineup)
+            renderer = Renderer(stage, bindings, rules.stocks, lineup)
+            local_running = True
+            restart_local()
+
+        def start_match(rules, lineup):
+            start_local(replace(rules, countdown_ticks=MATCH_COUNTDOWN), lineup)
+
+        def start_training(lineup, damage):
+            nonlocal dummy_damage
+            dummy_damage = damage
+            start_local(MatchRules(stocks=1, training=True, invincibility_ticks=0), lineup)
 
         def open_menu():
             nonlocal mode
@@ -105,16 +143,32 @@ class Game:
             self.online.leave()
             open_menu()
 
+        def pause():
+            nonlocal mode, previous
+            mode = "pause"
+            previous = current
+            panel.selected = -1
+            panel.buttons.clear()
+            keyboard.clear()
+
+        def return_from_results():
+            if mode == "online" and self.online.player == 0:
+                self.online.send("back_lobby")
+            elif mode == "online":
+                quit_room()
+            else:
+                open_menu()
+
         if self.online.token:
             mode = "lobby"
-            self.online.connect(self.online.url, "resume", token=self.online.token)
-        while frame_limit is None or frames < frame_limit:
+            self.online.request("resume", token=self.online.token)
+        while running and (frame_limit is None or frames < frame_limit):
             frame_started = monotonic()
             now = perf_counter_ns()
             elapsed = min(0.10, (now - last_frame) / 1e9)
             self.online.poll(frame_started)
             lobby = self.online.lobby
-            if mode != "local" and lobby.get("running") and self.online.frames:
+            if mode in ("lobby", "online") and lobby.get("running") and self.online.frames:
                 if online_match != self.online.match or online_renderer is None:
                     lineup = tuple(ROSTER[p["character"]] for p in lobby["players"])
                     names = tuple(p["name"] for p in lobby["players"])
@@ -134,17 +188,31 @@ class Game:
                     viewport = fit_view(pygame.display.get_surface().get_size())
                     mouse_position = ((event.pos[0] - viewport.x) * VIEW_SIZE[0] / viewport.width,
                                       (event.pos[1] - viewport.y) * VIEW_SIZE[1] / viewport.height)
-                    if mode == "local" and event.button == 1 and pygame.Rect(964, 27, 268, 51).collidepoint(mouse_position):
-                        open_menu()
-                        continue
+                    if event.button == 1:
+                        result = current.result if mode == "local" else self.online.frames[-1].result if mode == "online" else None
+                        if result and RESULT_REMATCH.collidepoint(mouse_position):
+                            self.online.send("rematch") if mode == "online" else restart_local()
+                            continue
+                        if result and RESULT_MENU.collidepoint(mouse_position):
+                            return_from_results()
+                            continue
+                        if mode == "local" and pygame.Rect(964, 27, 268, 51).collidepoint(mouse_position):
+                            open_menu() if current.result else pause()
+                            continue
                 if event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
                     if event.key in (pygame.K_ESCAPE, pygame.K_F4):
                         if mode == "local":
-                            if event.key == pygame.K_ESCAPE and not IS_BROWSER:
-                                return
-                            open_menu()
+                            if event.key == pygame.K_ESCAPE and not current.result:
+                                pause()
+                            else:
+                                open_menu()
+                        elif mode == "pause":
+                            resume_local()
                         elif mode == "online":
-                            quit_room()
+                            if self.online.frames[-1].result:
+                                return_from_results()
+                            else:
+                                quit_room()
                         elif self.online.lobby:
                             panel.leave_room()
                         elif panel.page != "home":
@@ -157,26 +225,17 @@ class Game:
                     if event.key == pygame.K_F11:
                         if IS_BROWSER:
                             continue  # The browser layout already uses the full viewport.
-                        self.settings = replace(self.settings, fullscreen=not self.settings.fullscreen)
-                        self._open_display()
-                        self.settings.save(self.settings_path)
+                        panel.settings = self.apply_settings(replace(self.settings, fullscreen=not self.settings.fullscreen))
                     elif event.key == pygame.K_F3:
-                        self.settings = replace(self.settings, show_fps=not self.settings.show_fps)
-                        self.settings.save(self.settings_path)
+                        panel.settings = self.apply_settings(replace(self.settings, show_fps=not self.settings.show_fps))
                     elif event.key == pygame.K_F2:
-                        self.settings = replace(self.settings, show_hitboxes=not self.settings.show_hitboxes)
-                        self.settings.save(self.settings_path)
+                        panel.settings = self.apply_settings(replace(self.settings, show_hitboxes=not self.settings.show_hitboxes))
                     elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                         if mode == "online" and self.online.frames and self.online.frames[-1].result:
                             self.online.send("rematch")
                         elif mode == "local" and current.result is not None:
-                            self.simulation.restart()
-                            previous = current = self.simulation.snapshot()
-                            renderer.reset_animations()
-                            renderer.advance_animations(current)
-                            renderer.effects.bursts.clear()
-                            keyboard.take_inputs()
-                if mode == "lobby":
+                            restart_local()
+                if mode in ("lobby", "pause"):
                     panel.handle(event, mouse_position)
                 else:
                     keyboard.handle_event(event)
@@ -184,7 +243,9 @@ class Game:
             for _ in range(step_clock.advance(now - last_frame)):
                 if mode == "local":
                     previous = current
-                    self.simulation.step(keyboard.take_inputs()[:len(self.simulation.fighters)])
+                    inputs = keyboard.take_inputs()
+                    self.simulation.step((inputs[0], InputState()) if self.simulation.rules.training
+                                         else inputs[:len(self.simulation.fighters)])
                     current = self.simulation.snapshot()
                     renderer.advance_animations(current)
                     if current.tick != previous.tick:
@@ -195,10 +256,18 @@ class Game:
 
             fps = render_clock.get_fps() if self.settings.show_fps else None
             window = pygame.display.get_surface()
-            if mode == "local":
-                renderer.draw(window, previous, current, step_clock.alpha, fps, self.settings.show_hitboxes)
+            options = dict(elapsed=elapsed, dynamic_camera=self.settings.dynamic_camera, particles=self.settings.particles)
+            if mode in ("local", "pause"):
+                overlay = None
+                notice = "TRAINING  /  ESC TO RESET OR PAUSE" if self.simulation.rules.training else ""
+                if mode == "pause":
+                    overlay = lambda canvas: panel.draw_pause(canvas, resume_local, restart_local, open_menu,
+                                                               training=self.simulation.rules.training)
+                    options["elapsed"] = 0
+                renderer.draw(window, previous, current, step_clock.alpha, fps, self.settings.show_hitboxes,
+                              notice, overlay=overlay, **options)
             elif mode == "lobby":
-                panel.draw(renderer.canvas, resume_local if local_running else None, start_local)
+                panel.draw(renderer.canvas, resume_local if local_running else None, start_match, start_training)
                 present(window, renderer.canvas)
             else:
                 old, new, alpha = self.online.sample(elapsed)
@@ -214,7 +283,7 @@ class Game:
                 if new.result and not disconnected:
                     votes = sum(p["rematch"] for p in lobby["players"])
                     status += f"  /  REMATCH {votes}/{len(lobby['players'])}"
-                online_renderer.draw(window, old, new, alpha, fps, self.settings.show_hitboxes, status)
+                online_renderer.draw(window, old, new, alpha, fps, self.settings.show_hitboxes, status, **options)
             pygame.display.flip()
             if IS_BROWSER and frames == 0:
                 bridge().ready()

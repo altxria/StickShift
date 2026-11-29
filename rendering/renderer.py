@@ -14,6 +14,7 @@ from core.simulation import FighterPose, Snapshot
 from gameplay.attacks import Action
 from rendering.animation import AnimationController
 from rendering.battlefield_art import paint_battlefield
+from rendering.camera import ArenaCamera
 from rendering.effects import Effects, box_rect, draw_barrier, draw_projectile, draw_slash, draw_special_trail
 from rendering.placeholder_sprites import load_placeholders
 from rendering.spritesheet import SpriteLoader
@@ -28,6 +29,8 @@ HURTBOX_COLOR = (96, 247, 174)
 HITBOX_COLOR = (255, 100, 126)
 GUARD_COLOR = (114, 187, 255)
 logger = logging.getLogger(__name__)
+RESULT_REMATCH = pygame.Rect(435, 555, 188, 39)
+RESULT_MENU = pygame.Rect(656, 555, 188, 39)
 
 
 def fit_view(window_size: tuple[int, int]) -> pygame.Rect:
@@ -87,16 +90,20 @@ class Renderer:
         self.online = online
         self.card_width = 282 if len(lineup) > 2 or online else 358
         self.canvas = pygame.Surface(VIEW_SIZE).convert()
+        self.zoomed = pygame.Surface(VIEW_SIZE).convert()
+        self.camera = ArenaCamera()
         self.backdrop = paint_battlefield(stage)
         self.hud = pygame.Surface(VIEW_SIZE, pygame.SRCALPHA)
         self.scaled: pygame.Surface | None = None
-        self.fonts = {size: pygame.font.Font(None, size) for size in (17, 19, 22, 27, 35, 50)}
+        self.fonts = {size: pygame.font.Font(None, size) for size in (17, 19, 22, 27, 35, 50, 96)}
         self._fps_value: int | None = None
         self._fps_badge: pygame.Surface | None = None
         self._timer_label = ""
         self._timer_badge: pygame.Surface | None = None
         self._results_panel: pygame.Surface | None = None
         self.effects = Effects()
+        self.go_ticks = 0
+        self.countdown_labels = {label: self.fonts[96].render(label, True, PAPER) for label in ("3", "2", "1", "GO!")}
         self._damage_labels: dict[int, tuple[int, pygame.Surface]] = {}
         self.respawning_text = self.fonts[19].render("RESPAWNING", True, PAPER, PANEL)
         self.special_labels = {(name, ready): self.fonts[17].render(name, True, MUTED if ready else (95, 111, 133))
@@ -136,7 +143,7 @@ class Renderer:
         draw.rect(self.hud, LINE, (964, 27, 268, 51), width=1, border_radius=8)
         draw.circle(self.hud, (109, 214, 190), (982, 43), 4)
         self._label(f"{'ONLINE' if self.online else 'LOCAL'}  /  {len(self.lineup)} PLAYERS", 22, PAPER, 995, 34)
-        self._label("F4  /  MULTIPLAYER", 19, MUTED, 981, 56)
+        self._label("F4  /  MENU" if self.online else "ESC  /  PAUSE", 19, MUTED, 981, 56)
         self._label("DIRECTION + SPECIAL", 19, PAPER, 620, 41)
         self._label("SIDE   /   UP RECOVERY   /   DOWN", 17, MUTED, 620, 60)
 
@@ -212,6 +219,8 @@ class Renderer:
     def reset_animations(self) -> None:
         for animator in self.animations:
             animator.reset()
+        self.go_ticks = 0
+        self.camera = ArenaCamera()
 
     def _draw_fighter(self, index: int, old_pose: FighterPose, pose: FighterPose, tick: int, alpha: float) -> None:
         if not pose.stocks:
@@ -228,13 +237,6 @@ class Renderer:
             return
 
         x, feet = pose_position(old_pose, pose, alpha)
-        tag = self.tags[index]
-        if not (12 <= x <= 1268 and 110 <= feet <= 628):
-            # Keep identification visible while the fighter is trying to recover off-screen.
-            indicator_x = min(1220, max(60, x))
-            indicator_y = min(615, max(129, feet))
-            self.canvas.blit(tag, tag.get_rect(center=(indicator_x, indicator_y)))
-            return
         if pose.invincibility_ticks and tick % 12 < 8:
             draw.ellipse(self.canvas, color, (x - 28, feet - 71, 56, 71), 2)
         if pose.attack_phase == "startup":
@@ -252,7 +254,28 @@ class Renderer:
         if pose.action == Action.SHIELD or pose.shield < 99:
             draw.rect(self.canvas, INK, (x - 22, feet - 71, 44, 4))
             draw.rect(self.canvas, GUARD_COLOR, (x - 22, feet - 71, round(44 * pose.shield / 100), 4))
-        self.canvas.blit(tag, tag.get_rect(midbottom=(x, max(128, feet - 77))))
+        # Tags are painted after the world crop, so their size stays fixed.
+
+    def _draw_player_tags(self, previous: Snapshot, current: Snapshot, alpha: float, crop: pygame.Rect) -> None:
+        sx, sy = VIEW_SIZE[0] / crop.width, VIEW_SIZE[1] / crop.height
+        for index, (before, now) in enumerate(zip(previous.fighters, current.fighters)):
+            if not now.stocks or now.respawn_ticks:
+                continue
+            x, feet = pose_position(before, now, alpha)
+            x, feet = round((x - crop.x) * sx), round((feet - crop.y) * sy)
+            tag = self.tags[index]
+            if 28 <= x <= 1252 and 108 <= feet <= 636:
+                self.canvas.blit(tag, tag.get_rect(midbottom=(x, max(128, feet - round(77 * sy)))))
+                continue
+            pos = (min(1200, max(80, x)), min(610, max(131, feet)))
+            dx = -1 if x < 28 else 1 if x > 1252 else 0
+            dy = -1 if feet < 108 else 1 if feet > 636 else 0
+            color = self.lineup[index].color
+            px, py = pos
+            tip = px + dx * (tag.get_width() // 2 + 12), py + dy * 18
+            draw.polygon(self.canvas, color, (tip, (tip[0] - 8 * dx + 5 * dy, tip[1] - 8 * dy - 5 * dx),
+                                             (tip[0] - 8 * dx - 5 * dy, tip[1] - 8 * dy + 5 * dx)))
+            self.canvas.blit(tag, tag.get_rect(center=pos))
 
     def _draw_collision_debug(self, snapshot: Snapshot) -> None:
         for platform in self.stage.platforms:
@@ -291,7 +314,7 @@ class Renderer:
         if self._results_panel is None:
             overlay = pygame.Surface(VIEW_SIZE, pygame.SRCALPHA)
             overlay.fill((5, 10, 18, 156))
-            bounds = (382, 190, 516, 330 if len(self.lineup) <= 2 else 406)
+            bounds = (382, 208, 516, 407)
             draw.rect(overlay, PANEL, bounds, border_radius=12)
             draw.rect(overlay, LINE, bounds, 2, border_radius=12)
 
@@ -299,33 +322,47 @@ class Renderer:
                 label = self.fonts[size].render(text, True, color)
                 overlay.blit(label, label.get_rect(midtop=(640, y)))
 
-            centered("TIME UP" if result.reason == "time" else "STOCK MATCH COMPLETE", 19, MUTED, 247)
+            centered("TIME UP" if result.reason == "time" else "STOCK MATCH COMPLETE", 19, MUTED, 228)
             if result.winner is None:
-                centered("DRAW", 50, PAPER, 275)
+                centered("DRAW", 50, PAPER, 254)
             else:
                 winner = self.lineup[result.winner]
-                centered(f"{winner.name.upper()} WINS", 50, winner.color, 275)
-            draw.line(overlay, LINE, (432, 333), (848, 333))
-            for index, fighter in enumerate(snapshot.fighters):
+                name = self.names[result.winner] if self.names else f"P{result.winner + 1} · {winner.name}"
+                centered(f"{name.upper()} WINS", 35, winner.color, 260)
+            draw.line(overlay, LINE, (432, 305), (848, 305))
+
+            def score(index):
+                fighter = snapshot.fighters[index]
+                return (fighter.stocks, -fighter.damage) if fighter.stocks else (0, fighter.eliminated_tick or 0)
+
+            order = sorted(range(len(snapshot.fighters)), key=score, reverse=True)
+            rank = 1
+            for row, index in enumerate(order):
+                fighter = snapshot.fighters[index]
                 character = self.lineup[index]
-                stocks = "STOCK" if fighter.stocks == 1 else "STOCKS"
-                falls = "FALL" if fighter.falls == 1 else "FALLS"
-                line = (f"P{index + 1}  {character.name.upper()}  /  {fighter.stocks} {stocks}  /  {fighter.knockouts} KO  /  "
-                        f"{fighter.falls} {falls}")
-                y = 348 + 42 * index
+                if row and score(index) != score(order[row - 1]):
+                    rank = row + 1
+                name = self.names[index] if self.names else f"P{index + 1} · {character.name}"
+                line = f"#{rank}  {name}  /  {fighter.stocks} STOCK  /  {fighter.knockouts} KO  /  {fighter.falls} FALL"
+                y = 323 + 49 * row
                 centered(line, 22, character.color, y)
                 centered(f"{fighter.damage_dealt:g}% DEALT   /   {fighter.damage_received:g}% TAKEN", 17, MUTED, y + 17)
-            centered("ENTER  REMATCH     /     ESC  BACK" if self.online else "ENTER  REMATCH     /     F4  MULTIPLAYER",
-                     22, PAPER, 363 + 42 * len(self.lineup))
+            for rect, text in ((RESULT_REMATCH, "Rematch  /  Enter"), (RESULT_MENU, "Return to menu")):
+                draw.rect(overlay, (26, 61, 78), rect, border_radius=5)
+                centered_x, centered_y = rect.center
+                label = self.fonts[22].render(text, True, PAPER)
+                overlay.blit(label, label.get_rect(center=(centered_x, centered_y)))
             self._results_panel = overlay
         self.canvas.blit(self._results_panel, (0, 0))
 
     def draw(self, window: pygame.Surface, previous: Snapshot, current: Snapshot, alpha: float,
-             fps: float | None = None, show_hitboxes: bool = False, network_status: str = "") -> None:
+             fps: float | None = None, show_hitboxes: bool = False, network_status: str = "", *, elapsed: float = 0.0,
+             dynamic_camera: bool = True, particles: bool = True, overlay=None) -> None:
         self.canvas.blit(self.backdrop, (0, 0))
         time = (current.tick + alpha) / SIMULATION_HZ
-        for x, y, speed in self.motes:
-            draw.circle(self.canvas, (105, 159, 167), (x, 164 + int((y - 164 - time * speed / 4) % 332)), 1)
+        if particles:
+            for x, y, speed in self.motes:
+                draw.circle(self.canvas, (105, 159, 167), (x, 164 + int((y - 164 - time * speed / 4) % 332)), 1)
 
         for index, (old_pose, new_pose) in enumerate(zip(previous.fighters, current.fighters)):
             self._draw_fighter(index, old_pose, new_pose, current.tick, alpha)
@@ -336,12 +373,32 @@ class Renderer:
         for projectile in current.projectiles:
             character = self.lineup[projectile.owner]
             draw_projectile(self.canvas, projectile, character, current.tick)
-        self.effects.draw(self.canvas, current.tick, alpha, self.lineup)
+        self.effects.draw(self.canvas, current.tick, alpha, self.lineup, particles)
+        points = [(pose.x, pose.y - 36) for pose in current.fighters if pose.stocks and not pose.respawn_ticks]
+        crop = pygame.Rect(self.camera.update(points, elapsed, dynamic_camera and not show_hitboxes))
+        if crop.size != VIEW_SIZE:
+            pygame.transform.smoothscale(self.canvas.subsurface(crop), VIEW_SIZE, self.zoomed)
+            self.canvas.blit(self.zoomed, (0, 0))
         self.canvas.blit(self.hud, (0, 0))
+        self._draw_player_tags(previous, current, alpha, crop)
         self._match_hud(current)
         if show_hitboxes:
             self._draw_collision_debug(current)
         self._draw_results(current)
+        count = current.countdown_ticks
+        if count:
+            label = str(min(3, (count + SIMULATION_HZ - 1) // SIMULATION_HZ))
+        elif self.go_ticks and self.go_ticks <= current.tick < self.go_ticks + 30:
+            label = "GO!"
+        else:
+            label = ""
+        if count:
+            self.go_ticks = current.tick + count
+        if label and not current.result:
+            image = self.countdown_labels[label]
+            rect = image.get_rect(center=(640, 333))
+            draw.rect(self.canvas, PANEL, rect.inflate(50, 15), border_radius=12)
+            self.canvas.blit(image, rect)
         if network_status:
             label = self.fonts[19].render(network_status, True, PAPER, INK)
             self.canvas.blit(label, label.get_rect(midtop=(640, 190)))
@@ -353,6 +410,9 @@ class Renderer:
                 self._fps_value = value
             window_pos = self._fps_badge.get_rect(topright=(1232, 111))
             self.canvas.blit(self._fps_badge, window_pos)
+
+        if overlay:
+            overlay(self.canvas)
 
         viewport = fit_view(window.get_size())
         if viewport.size == VIEW_SIZE:

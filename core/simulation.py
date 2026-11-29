@@ -49,6 +49,7 @@ class FighterPose:
     recovery_available: bool = True
     barrier_ticks: int = 0
     barrier_cooldown: int = 0
+    eliminated_tick: int | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class Snapshot:
     projectiles: tuple[ProjectilePose, ...] = ()
     hitboxes: tuple[tuple[int, Box], ...] = ()
     effects: tuple[Effect, ...] = ()
+    countdown_ticks: int = 0
 
 
 class Simulation:
@@ -74,9 +76,11 @@ class Simulation:
 
     def restart(self) -> None:
         self.tick = 0
+        self.countdown_ticks = self.rules.countdown_ticks
         self.result: MatchResult | None = None
         self.remaining_ticks = self.rules.duration_seconds * SIMULATION_HZ or None
         self.combat = Combat()
+        self.eliminated_at: dict[int, int] = {}
         self.fighters = [Fighter(x, y, self._spawn_facing(index), self.lineup[index], stocks=self.rules.stocks)
                          for index, (x, y) in enumerate(self.stage.spawns)]
 
@@ -88,6 +92,10 @@ class Simulation:
         if len(inputs) != len(self.fighters):
             raise ValueError("Provide exactly one input state per fighter")
         if self.result is not None:
+            return
+        if self.countdown_ticks:
+            self.countdown_ticks -= 1
+            self.tick += 1
             return
         active = []
         for index, fighter in enumerate(self.fighters):
@@ -105,6 +113,9 @@ class Simulation:
         for index in active:
             fighter = self.fighters[index]
             if self.stage.outside_blast_zone(fighter.x, fighter.y):
+                if self.rules.training:
+                    self._respawn(index)
+                    continue
                 hitter = fighter.combat.last_hitter
                 if hitter is not None and self.tick - fighter.combat.last_hit_tick <= 180:
                     self.fighters[hitter].knockouts += 1
@@ -117,6 +128,8 @@ class Simulation:
                     fighter.respawn_ticks = self.rules.respawn_ticks
                     if not fighter.respawn_ticks:
                         self._respawn(index)
+                else:
+                    self.eliminated_at[index] = self.tick
         self.tick += 1
         if self.remaining_ticks is not None:
             self.remaining_ticks -= 1
@@ -126,6 +139,8 @@ class Simulation:
         self.fighters[index].respawn(self.stage.spawns[index], self._spawn_facing(index), self.rules.invincibility_ticks)
 
     def _check_result(self) -> None:
+        if self.rules.training:
+            return
         living = [index for index, fighter in enumerate(self.fighters) if fighter.stocks]
         if len(living) <= 1 and len(self.fighters) > 1:
             self.result = MatchResult(living[0] if living else None, "stocks")
@@ -136,7 +151,7 @@ class Simulation:
 
     def snapshot(self) -> Snapshot:
         poses = []
-        for fighter in self.fighters:
+        for index, fighter in enumerate(self.fighters):
             state = fighter.combat
             attack = state.attack
             onstage = fighter.stocks and not fighter.respawn_ticks
@@ -154,6 +169,7 @@ class Simulation:
                 else "",
                 character_id=fighter.character.id, recovery_available=state.recovery_available,
                 barrier_ticks=state.barrier_ticks, barrier_cooldown=state.barrier_cooldown,
+                eliminated_tick=self.eliminated_at.get(index),
                 hurtbox=fighter.hurtbox if onstage else None,
                 guard_box=shield_box(fighter) if onstage and state.action == Action.SHIELD else None,
                 dodge_invincible=dodge_invincible(fighter), velocity=(fighter.horizontal_speed, fighter.vertical_speed),
@@ -161,4 +177,4 @@ class Simulation:
             ))
         projectiles = tuple(ProjectilePose(shot.owner, shot.box, shot.facing) for shot in self.combat.projectiles)
         return Snapshot(self.tick, tuple(poses), self.remaining_ticks, self.result, projectiles,
-                        tuple(self.combat.hitboxes), tuple(self.combat.effects))
+                        tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks)

@@ -148,6 +148,7 @@ class PygameTests(unittest.TestCase):
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_KP4))
 
         with (patch("core.game.perf_counter_ns", side_effect=range(0, 140_000_000, 20_000_000)),
+              patch("core.game.MATCH_COUNTDOWN", 1),
               patch("pygame.display.flip", side_effect=advance_display)):
             game.run(frame_limit=6)
 
@@ -177,6 +178,43 @@ class PygameTests(unittest.TestCase):
 
         self.assertEqual(game.simulation.snapshot().fighters[1].damage, 7)
         self.assertTrue(Settings.load(self.settings_path).show_hitboxes)
+
+    def test_pause_stops_simulation_and_can_resume_with_keyboard(self):
+        Settings(render_fps=0).save(self.settings_path)
+        game = Game(self.settings_path, self.controls_path, self.settings_path.with_name("match.json"))
+        ticks = []
+
+        def flip():
+            ticks.append(game.simulation.tick)
+            if len(ticks) in (1, 3):
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_ESCAPE))
+
+        with (patch("core.game.perf_counter_ns", side_effect=range(0, 100_000_000, 20_000_000)),
+              patch("pygame.display.flip", side_effect=flip)):
+            game.run(frame_limit=4)
+        self.assertEqual(ticks[:3], [1, 1, 1])
+        self.assertGreater(ticks[3], ticks[2])
+
+    def test_training_from_menu_uses_selected_damage_and_ignores_p2_input(self):
+        Settings(render_fps=0).save(self.settings_path)
+        game = Game(self.settings_path, self.controls_path, self.settings_path.with_name("match.json"), start_in_menu=True)
+        reported = []
+
+        def flip():
+            reported.append(game.simulation.snapshot())
+            points = {1: (900, 246), 2: (533, 385), 3: (894, 550)}
+            if len(reported) in points:
+                pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=points[len(reported)]))
+            elif len(reported) == 4:
+                pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_RIGHT))
+
+        with (patch("core.game.perf_counter_ns", side_effect=range(0, 120_000_000, 20_000_000)),
+              patch("pygame.display.flip", side_effect=flip)):
+            game.run(frame_limit=5)
+
+        self.assertTrue(game.simulation.rules.training)
+        self.assertEqual(reported[-1].fighters[1].damage, 25)
+        self.assertEqual(reported[-1].fighters[1].x, reported[-2].fighters[1].x)
 
     def test_enter_rematches_after_drawing_results(self):
         settings = Settings(resolution=(960, 540), render_fps=0)

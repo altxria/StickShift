@@ -72,7 +72,7 @@ def client_message(raw) -> dict:
         valid = fields == {"ready"} and type(message["ready"]) is bool
     elif kind == "rules":
         valid = fields == {"stocks", "seconds"} and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
-    elif kind in {"leave", "start", "rematch", "list_rooms"}:
+    elif kind in {"leave", "start", "rematch", "list_rooms", "back_lobby"}:
         valid = not fields
     elif kind == "ping":
         valid = fields == {"id"} and integer(message["id"], 0, 2**31 - 1)

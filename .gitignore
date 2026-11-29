@@ -5,3 +5,4 @@ __pycache__/
 data/settings.json
 data/controls.json
 data/match.json
+data/online.json

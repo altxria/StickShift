@@ -18,7 +18,9 @@ On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` in place o
 
 The dependency is **pygame-ce** (Pygame Community Edition), imported as `pygame`. Use a clean virtual environment rather than installing it alongside the `pygame` package, which uses the same import name.
 
-The browser opens in the game menu. On desktop, press **F4** to choose a local match, browse public rooms, or create/join a private room by code. Set stocks and timer in a lobby before starting. For desktop-to-browser matches and deploying to GitHub Pages + Render, see the [deployment guide](docs/DEPLOYMENT.md).
+Desktop and browser open in the main menu. Choose **Local match**, **Public rooms**, **Private rooms**, or **Training**. Set stocks and timer in a lobby before starting. Online connects automatically; players never enter a server URL. For hosting and deployment, see the [deployment guide](docs/DEPLOYMENT.md).
+
+In **Training**, choose both fighters and a starting damage percentage for the stationary dummy. Stocks are unlimited. Pause to reset positions and restore starting damage. Desktop supports `python main.py --quick-match` to bypass the menu.
 
 | Action | P1 · Fire | P2 · Water |
 | --- | --- | --- |
@@ -46,11 +48,11 @@ To recover, hold **Up** (W for Fire, ↑ for Water), then tap Special. Also hold
 
 Hold Shield on the ground to block, or press Shield with a direction for a roll, spot dodge (Down), or directional air dodge. Only one air dodge is available per airtime. Shielding drains the guard meter; hits drain it faster. Release Shield to regenerate it, or risk a shield break that leaves you open.
 
-Each fighter starts with three stocks. Hits add damage percentage and launch fighters farther at higher percentages. Cross a blast boundary and you lose a stock; if you have another, you respawn with brief invulnerability that ends early if you attack. The last survivor wins. **Enter** rematches, **F2** shows collision boxes and both combat and sprite frame numbers, **F3** shows FPS, **F11** toggles fullscreen, and **Esc** quits.
+Each fighter starts with three stocks by default. After the countdown, hits add damage percentage and launch fighters farther at higher percentages. Cross a blast boundary and you lose a stock. The last survivor wins. **Esc** pauses a local match, **F4** opens the menu, and **Enter** rematches from results. **F2** shows collision and frame data, **F3** shows FPS, and **F11** toggles desktop fullscreen. Online play has no manual pause; the host can return everyone to the lobby from results.
 
 ## Settings
 
-- Copy `data/settings.example.json` to `data/settings.json` to set the starting window `resolution`, `fullscreen`, `render_fps` (15–240 or `0` for uncapped), `show_fps`, and `show_hitboxes`. F11, F3, and F2 save their toggles to this file. Fullscreen uses the desktop resolution. Resizing the window doesn't change simulation coordinates or stretch the picture.
+- The **Settings** menu saves camera tracking, particles, FPS counter, and collision overlay preferences. Desktop also supports resolution and fullscreen. Browser settings use local storage. For advanced desktop settings such as the render cap, see `data/settings.example.json`.
 - Copy `data/controls.example.json` to `data/controls.json` to change key bindings. Key names include `"a"`, `"space"`, and `"left"`. Omitted or invalid entries use defaults; global shortcuts are reserved. The grab input is not in use yet.
 - Copy `data/match.example.json` to `data/match.json` to set `stocks` (1–9), `duration_seconds` (0–3600; `0` means untimed), `damage_multiplier`, or `knockback_multiplier` (0.25–3.0). When time expires, more stocks win; equal stocks compare lowest damage, then draw.
 - Local configuration files are optional and ignored by Git. Some keyboards limit how many keys register together; remapping can help work around this.
@@ -69,7 +71,7 @@ Each fighter starts with three stocks. Hits add damage percentage and launch fig
 | `gameplay/hitboxes.py`, `gameplay/projectiles.py` | World-space geometry and swept projectile collision |
 | `stages/` | Stage geometry, spawns, and blast boundaries |
 | `rendering/spritesheet.py`, `rendering/animation.py` | PNG extraction and caching, clip selection, and attack synchronization |
-| `rendering/` | Cached scenery, match HUD, results, and snapshot interpolation |
+| `rendering/` | Menus, camera, cached scenery, HUD, results, and snapshot interpolation |
 | `assets/characters/`, `tools/` | Temporary PNGs, their generator, and the sprite preview |
 | `tests/` | Standard-library unit tests and a Pygame smoke test |
 
@@ -77,7 +79,7 @@ Each fighter starts with three stocks. Hits add damage percentage and launch fig
 
 To tune a fighter, edit `characters/fire.py` or `characters/water.py`. Each profile sets `MovementStats`, copies `BASE_NORMALS`, and overrides or adds attacks by input slot. Startup, active, recovery, and landing lag are measured in 60 Hz ticks. A hitbox is `Box(x, y, width, height)` relative to the fighter's foot anchor in its right-facing pose; negative Y points upward. `Strike` defines damage, launch angle, base knockback, scaling, hitstun, and hitlag. `ProjectileSpec`, `Burst`, and `Barrier` add reusable behaviors on the first active frame. `animation` labels the move but does not drive hit timing. F2 shows gameplay boxes, not the sprite outline.
 
-To add a character, define another `Character` with a unique ID, color, stats, and a move table with the same input keys as Fire and Water, then register it in `characters/__init__.py`. Pass a lineup to `Simulation` when testing; the game still defaults to Fire vs. Water until character selection is implemented. An asset folder and animation JSON are optional.
+To add a character, define another `Character` with a unique ID, color, stats, and a move table with the same input keys as Fire and Water, then register it in `characters/__init__.py`. Pass a lineup to `Simulation` when testing. The current menu presents Fire and Water. An asset folder and animation JSON are optional.
 
 ## Use your own sprites
 
@@ -97,10 +99,10 @@ python main.py --frames 120
 python -m tools.preview_sprites fire --frames 30
 ```
 
-The tests cover movement, stock rules, combat, distinct fighter ranges and speeds, recovery limits, barriers, keyboard bindings, sprite alignment, and missing assets. Window tests use SDL's dummy display driver. The last two commands open the normal game and preview windows, then quit after the specified frames.
+The tests cover movement, match rules, combat, sprites, keyboard input, menu and pause flows, camera framing, and WebSocket rooms. Window tests use SDL's dummy display driver. The last two commands open the game and preview windows, then quit after the specified frames.
 
 ## Current limits and next phase
 
 The game supports 2–4 players on one arena. Some normals are intentionally shared and art is temporary. Online positions interpolate between server snapshots without rollback or prediction. Grabs, charged attacks, ledge grabbing, controllers, touch controls, and audio are not implemented yet.
 
-**Phase 7** expands the menus and presentation.
+**Phase 8** expands the roster and adds more arenas. Phase 7's arena preview currently shows the only arena, Elemental Battlefield.

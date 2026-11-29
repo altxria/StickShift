@@ -5,7 +5,11 @@ from dataclasses import replace
 import pygame
 
 from characters import DEFAULT_LINEUP
+from core.browser import IS_BROWSER
+from multiplayer.client import ONLINE_UNAVAILABLE
 from multiplayer.protocol import CODE
+from rendering.battlefield_art import paint_battlefield
+from stages.battlefield import BATTLEFIELD
 
 INK = (10, 20, 33)
 PANEL = (18, 35, 52)
@@ -24,10 +28,9 @@ def timer_label(seconds: int) -> str:
 
 
 class LobbyPanel:
-    def __init__(self, session, rules, lineup=DEFAULT_LINEUP) -> None:
+    def __init__(self, session, rules, lineup=DEFAULT_LINEUP, *, settings=None, save_settings=None, quit_game=None) -> None:
         self.session = session
         self.name = session.name or "Player"
-        self.url = session.url
         self.code = ""
         self.focus = ""
         self.page = "home"
@@ -35,10 +38,19 @@ class LobbyPanel:
         self.local_rules = rules
         self.local_count = len(lineup)
         self.local_lineup = list(lineup) + [DEFAULT_LINEUP[i % 2] for i in range(len(lineup), 4)]
+        self.settings = settings
+        self.save_settings = save_settings
+        self.quit_game = quit_game
+        self.dummy_damage = 0
+        self.selected = -1
         self.font = pygame.font.Font(None, 27)
         self.small = pygame.font.Font(None, 22)
         self.title = pygame.font.Font(None, 57)
         self.buttons = []
+        self.backdrop = paint_battlefield(BATTLEFIELD)
+        self.preview = pygame.transform.smoothscale(self.backdrop, (280, 157))
+        self.dim = pygame.Surface(self.backdrop.get_size(), pygame.SRCALPHA)
+        self.dim.fill((7, 16, 28, 160))
 
     def label(self, text, x, y, color=PAPER, font=None) -> None:
         self.surface.blit((font or self.font).render(text, True, color), (x, y))
@@ -48,7 +60,8 @@ class LobbyPanel:
         bg = (102, 207, 196) if primary and callback else (26, 61, 78) if callback else (24, 44, 60)
         fg = INK if primary and callback else PAPER if callback else MUTED
         pygame.draw.rect(self.surface, bg, rect, border_radius=5)
-        pygame.draw.rect(self.surface, (66, 111, 126), rect, 1, border_radius=5)
+        selected = callback and len(self.buttons) == self.selected
+        pygame.draw.rect(self.surface, ACCENT if selected else (66, 111, 126), rect, 2 if selected else 1, border_radius=5)
         label = self.small.render(text, True, fg)
         self.surface.blit(label, label.get_rect(center=rect.center))
         if callback:
@@ -74,21 +87,18 @@ class LobbyPanel:
         self.blur()
         self.page = page
         self.buttons.clear()
+        self.selected = -1
         if clear_status:
             self.session.status = ""
         if page == "public":
             self.list_page = 0
-            if self.url:
-                self.refresh_rooms()
+            self.refresh_rooms()
         elif page in ("private_create", "private_join"):
             self.code = ""
 
     def refresh_rooms(self) -> None:
         self.blur()
-        try:
-            self.session.list_rooms(self.url.strip())
-        except ValueError as error:
-            self.session.status = str(error)
+        self.session.list_rooms()
 
     def create_or_join(self, kind: str, *, visibility="private", public_code="") -> None:
         self.blur()
@@ -104,25 +114,24 @@ class LobbyPanel:
                 return
             fields["code"] = code
         fields["visibility"] = "public" if public_code else visibility
-        try:
-            self.session.connect(self.url.strip(), kind, **fields)
-        except ValueError as error:
-            self.session.status = str(error)
+        self.session.request(kind, **fields)
 
     def room_action(self, kind: str, **fields) -> None:
         if not self.session.send(kind, **fields):
             self.session.status = "Not connected. Wait for the room to reconnect."
 
-    def draw(self, surface: pygame.Surface, resume_local, start_local) -> None:
+    def draw(self, surface: pygame.Surface, resume_local, start_local, start_training) -> None:
         self.surface = surface
         self.buttons.clear()
-        surface.fill(INK)
+        surface.blit(self.backdrop, (0, 0))
+        surface.blit(self.dim, (0, 0))
         pygame.draw.rect(surface, PANEL, (202, 61, 876, 598), border_radius=13)
         pygame.draw.rect(surface, (44, 78, 96), (202, 61, 876, 598), 1, border_radius=13)
         lobby = self.session.lobby
         headings = {"home": "StickShift", "local": "Local match", "public": "Public rooms",
                     "private": "Private rooms", "private_create": "Create private room",
-                    "private_join": "Join private room", "help": "Controls"}
+                    "private_join": "Join private room", "help": "Controls", "settings": "Settings",
+                    "training": "Training"}
         title = f"{lobby.get('visibility', 'private').title()} lobby" if lobby else headings[self.page]
         self.label(title.upper(), 244, 91, ACCENT, self.title)
         self.label("ELEMENTAL BATTLEFIELD  /  FIRE & WATER  /  2–4 PLAYERS", 246, 151, MUTED, self.small)
@@ -137,6 +146,10 @@ class LobbyPanel:
             self.draw_public()
         elif self.page.startswith("private"):
             self.draw_private()
+        elif self.page == "settings":
+            self.draw_settings()
+        elif self.page == "training":
+            self.draw_training(start_training)
         else:
             self.draw_help()
         if not lobby and self.page != "home":
@@ -149,18 +162,23 @@ class LobbyPanel:
 
     def draw_home(self, resume_local) -> None:
         self.button(246, 229, 246, "Local match", lambda: self.open("local"), primary=True)
-        self.label("Share a keyboard. Set up a new match.", 515, 242, MUTED)
+        self.label("Share a keyboard.", 515, 242, MUTED, self.small)
         self.button(246, 302, 246, "Public rooms", lambda: self.open("public"))
-        self.label("Host a listed room or join an open one.", 515, 315, MUTED)
+        self.label("Host or browse open rooms.", 515, 315, MUTED, self.small)
         self.button(246, 375, 246, "Private rooms", lambda: self.open("private"))
-        self.label("Play with friends using a six-character code.", 515, 388, MUTED)
+        self.label("Invite friends by code.", 515, 388, MUTED, self.small)
         self.button(246, 448, 246, "Controls", lambda: self.open("help"))
-        self.label("Movement, combat, and keyboard layouts.", 515, 461, MUTED)
+        self.label("Movement, combat, and keyboard layouts.", 515, 461, MUTED, self.small)
+        self.button(788, 229, 246, "Training", lambda: self.open("training"))
+        self.button(788, 302, 246, "Settings", lambda: self.open("settings"))
+        if self.quit_game and not IS_BROWSER:
+            self.button(788, 375, 246, "Exit game", self.quit_game)
+        self.label("ARROWS / TAB SELECT     ENTER CONFIRM", 788, 559, MUTED, self.small)
         if resume_local:
             self.button(246, 535, 246, "Resume local match", resume_local)
         elif self.session.token and not self.session.transport:
             self.button(246, 535, 246, "Resume online room",
-                        lambda: self.session.connect(self.session.url, "resume", token=self.session.token))
+                         lambda: self.session.request("resume", token=self.session.token))
 
     def draw_local(self, start_local) -> None:
         self.label("PLAYERS", 246, 213, MUTED, self.small)
@@ -180,6 +198,7 @@ class LobbyPanel:
                     lambda: setattr(self, "local_rules", replace(self.local_rules,
                                                                  duration_seconds=next_timer(self.local_rules.duration_seconds))))
         self.label("Arena: Elemental Battlefield", 640, 305, MUTED)
+        self.surface.blit(self.preview, (640, 341))
         self.button(790, 530, 244, "Start match",
                     lambda: start_local(self.local_rules, tuple(self.local_lineup[:self.local_count])), primary=True)
 
@@ -188,7 +207,8 @@ class LobbyPanel:
 
     def online_fields(self) -> None:
         self.field("name", "PLAYER NAME", 246, 223, 230)
-        self.field("url", "SERVER URL", 500, 223, 534, "Enter the room server's wss:// URL")
+        if not self.session.url:
+            self.label(ONLINE_UNAVAILABLE, 500, 235, MUTED, self.small)
 
     def draw_public(self) -> None:
         self.online_fields()
@@ -264,15 +284,60 @@ class LobbyPanel:
         self.label("Hold a direction to change specials. Up + Special recovers offstage.", 246, 448, MUTED)
         self.label("F4 opens this menu. Enter rematches on the results screen.", 246, 495, MUTED)
 
+    def draw_settings(self) -> None:
+        config = self.settings
+        self.label("PRESENTATION", 246, 216, MUTED, self.small)
+        for index, (field, label) in enumerate((("dynamic_camera", "Camera tracking"), ("particles", "Particles"),
+                                                ("show_fps", "FPS counter"), ("show_hitboxes", "Hitbox overlay"))):
+            self.button(246, 248 + index * 55, 221, f"{label}: {'On' if getattr(config, field) else 'Off'}",
+                        lambda key=field: self.change_settings(**{key: not getattr(self.settings, key)}))
+        self.label("DISPLAY", 570, 216, MUTED, self.small)
+        if IS_BROWSER:
+            self.label("Browser view automatically fits the page.", 570, 251, MUTED)
+        else:
+            resolutions = ((960, 540), (1280, 720), (1600, 900), (1920, 1080))
+            size = next((r for r in resolutions if r > config.resolution), resolutions[0])
+            self.button(570, 248, 230, f"Resolution: {config.resolution[0]} × {config.resolution[1]}",
+                        lambda: self.change_settings(resolution=size))
+            self.button(570, 303, 230, f"Fullscreen: {'On' if config.fullscreen else 'Off'}",
+                        lambda: self.change_settings(fullscreen=not self.settings.fullscreen))
+        self.label("Changes save automatically. Hitbox mode uses a fixed camera.", 246, 541, MUTED, self.small)
+
+    def change_settings(self, **fields) -> None:
+        self.settings = self.save_settings(replace(self.settings, **fields))
+
+    def draw_training(self, start_training) -> None:
+        self.label("Unlimited stocks. The dummy doesn't take actions.", 246, 221)
+        for index, label in enumerate(("FIGHTER", "DUMMY")):
+            y = 268 + index * 75
+            self.label(label, 246, y, MUTED, self.small)
+            self.button(246, y + 22, 150, self.local_lineup[index].name, lambda i=index: self.cycle_fighter(i))
+        self.button(438, 365, 183, f"Dummy damage: {self.dummy_damage}%",
+                    lambda: setattr(self, "dummy_damage", (self.dummy_damage + 25) % 225))
+        self.surface.blit(self.preview, (724, 276))
+        self.button(790, 530, 244, "Start training",
+                    lambda: start_training(tuple(self.local_lineup[:2]), self.dummy_damage), primary=True)
+
+    def draw_pause(self, surface, resume, restart, back, *, training=False) -> None:
+        self.surface = surface
+        self.buttons.clear()
+        surface.blit(self.dim, (0, 0))
+        pygame.draw.rect(surface, PANEL, (421, 203, 438, 326), border_radius=14)
+        self.label("TRAINING PAUSED" if training else "MATCH PAUSED", 471, 237, ACCENT, self.title)
+        self.button(475, 328, 330, "Resume  /  Esc", resume, primary=True)
+        self.button(475, 384, 330, "Reset positions and damage" if training else "Restart match", restart)
+        self.button(475, 440, 330, "Return to menu", back)
+
     def handle(self, event, mouse_position) -> None:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            for rect, callback in self.buttons:
+            for index, (rect, callback) in enumerate(self.buttons):
                 if rect.collidepoint(mouse_position):
+                    self.selected = index
                     callback()
                     return
             self.blur()
         elif event.type == pygame.TEXTINPUT and self.focus:
-            size = {"name": 18, "code": 6, "url": 240}[self.focus]
+            size = {"name": 18, "code": 6}[self.focus]
             text = event.text.upper() if self.focus == "code" else event.text
             setattr(self, self.focus, (getattr(self, self.focus) + text)[:size])
         elif event.type == pygame.KEYDOWN and self.focus:
@@ -280,3 +345,10 @@ class LobbyPanel:
                 setattr(self, self.focus, getattr(self, self.focus)[:-1])
             elif event.key == pygame.K_RETURN:
                 self.blur()
+        elif event.type == pygame.KEYDOWN and self.buttons:
+            if event.key in (pygame.K_DOWN, pygame.K_RIGHT, pygame.K_TAB):
+                self.selected = (self.selected + 1) % len(self.buttons)
+            elif event.key in (pygame.K_UP, pygame.K_LEFT):
+                self.selected = (self.selected - 1) % len(self.buttons) if self.selected >= 0 else len(self.buttons) - 1
+            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and 0 <= self.selected < len(self.buttons):
+                self.buttons[self.selected][1]()

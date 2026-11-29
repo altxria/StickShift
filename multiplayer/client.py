@@ -12,6 +12,8 @@ from core.config import DATA_DIR, SIMULATION_HZ
 from core.settings import read_json_object
 from multiplayer.protocol import SERVER_LIMIT, decode, encode, input_fields, unpack_snapshot
 
+ONLINE_UNAVAILABLE = "Online play is unavailable in this build. You can still play locally."
+
 
 def configured_url() -> str:
     value = read_json_object(DATA_DIR / "online.json").get("url")
@@ -98,7 +100,8 @@ class BrowserTransport:
 
 class OnlineSession:
     def __init__(self) -> None:
-        self.url = stored("last-server", session=True) or configured_url()
+        # Deployment configuration wins; don't revive an endpoint entered in an older build.
+        self.url = configured_url()
         self.name = stored("name")
         self.token = stored("room:" + self.url, session=True) if self.url else ""
         self.transport = None
@@ -120,7 +123,14 @@ class OnlineSession:
         self.unsent = InputState()
 
     def connect(self, url: str, kind: str, **fields) -> None:
-        url = validate_url(url)
+        if not url:
+            self.status = ONLINE_UNAVAILABLE
+            return
+        try:
+            url = validate_url(url)
+        except ValueError:
+            self.status = ONLINE_UNAVAILABLE
+            return
         self.close()
         self.url = url
         self.accept_identity = kind != "list_rooms"
@@ -134,13 +144,15 @@ class OnlineSession:
         self.ping_at = 0
         self.transport = (BrowserTransport if IS_BROWSER else DesktopTransport)(url)
 
-    def list_rooms(self, url: str) -> None:
-        url = validate_url(url)
-        if not self.lobby and self.url == url and self.send("list_rooms"):
+    def request(self, kind: str, **fields) -> None:
+        self.connect(self.url, kind, **fields)
+
+    def list_rooms(self) -> None:
+        if not self.lobby and self.send("list_rooms"):
             self.status = "Finding public rooms…"
         else:
             self.public_rooms.clear()
-            self.connect(url, "list_rooms")
+            self.request("list_rooms")
 
     def close(self) -> None:
         if self.transport:
@@ -211,7 +223,6 @@ class OnlineSession:
                 return
             self.player, self.token = message["player"], message["token"]
             store("room:" + self.url, self.token, session=True)
-            store("last-server", self.url, session=True)
             store("name", self.name)
         elif kind == "pong":
             self.last_pong = now

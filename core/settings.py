@@ -36,6 +36,8 @@ class Settings:
     render_fps: int = 60  # 0 means no cap.
     show_fps: bool = False
     show_hitboxes: bool = False
+    dynamic_camera: bool = True
+    particles: bool = True
 
     @classmethod
     def load(cls, path: Path = SETTINGS_PATH) -> "Settings":
@@ -64,12 +66,16 @@ class Settings:
         fullscreen = values.get("fullscreen")
         show_fps = values.get("show_fps")
         show_hitboxes = values.get("show_hitboxes")
+        dynamic_camera = values.get("dynamic_camera")
+        particles = values.get("particles")
         return cls(
             resolution=window_size,
             fullscreen=fullscreen if isinstance(fullscreen, bool) else defaults.fullscreen,
             render_fps=fps if type(fps) is int and (fps == 0 or 15 <= fps <= 240) else defaults.render_fps,
             show_fps=show_fps if isinstance(show_fps, bool) else defaults.show_fps,
             show_hitboxes=show_hitboxes if isinstance(show_hitboxes, bool) else defaults.show_hitboxes,
+            dynamic_camera=dynamic_camera if isinstance(dynamic_camera, bool) else defaults.dynamic_camera,
+            particles=particles if isinstance(particles, bool) else defaults.particles,
         )
 
     def save(self, path: Path = SETTINGS_PATH) -> None:

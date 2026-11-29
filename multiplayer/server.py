@@ -1,7 +1,7 @@
 """Standalone asyncio match server. Run with python -m multiplayer.server."""
 
 import asyncio
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from http import HTTPStatus
 import os
 import secrets
@@ -12,7 +12,7 @@ from websockets.exceptions import ConnectionClosed
 from characters import ROSTER
 from controls.state import InputState
 from core.config import SIMULATION_HZ
-from core.match import MatchRules
+from core.match import MATCH_COUNTDOWN, MatchRules
 from core.simulation import Simulation
 from multiplayer.protocol import CLIENT_LIMIT, client_message, encode, pack_snapshot, unpack_input
 from stages.battlefield import battlefield_for
@@ -65,7 +65,7 @@ class Room:
     code: str
     visibility: str = "private"
     seats: list[Seat] = field(default_factory=list)
-    rules: MatchRules = field(default_factory=MatchRules)
+    rules: MatchRules = field(default_factory=lambda: MatchRules(countdown_ticks=MATCH_COUNTDOWN))
     sim: Simulation | None = None
     match: int = 0
     effects: list = field(default_factory=list)
@@ -174,6 +174,12 @@ class MatchServer:
         if kind == "leave":
             self.remove(room, seat)
             return
+        if kind == "back_lobby" and room.sim and room.sim.result and seat is room.seats[0]:
+            room.sim = None
+            for player in room.seats:
+                player.ready = player.rematch = False
+            room.announce()
+            return
         if kind == "rematch" and room.sim and room.sim.result:
             seat.rematch = not seat.rematch
             if all(s.peer and s.rematch for s in room.seats):
@@ -186,7 +192,7 @@ class MatchServer:
             elif kind == "ready":
                 seat.ready = message["ready"]
             elif kind == "rules" and seat is room.seats[0]:
-                room.rules = MatchRules(stocks=message["stocks"], duration_seconds=message["seconds"])
+                room.rules = replace(room.rules, stocks=message["stocks"], duration_seconds=message["seconds"])
                 for player in room.seats:
                     player.ready = False
             elif kind == "start" and seat is room.seats[0]:
