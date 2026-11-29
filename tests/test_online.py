@@ -29,6 +29,13 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(raw=str(raw)[:70]), self.assertRaises(ValueError):
                 client_message(raw)
 
+    def test_custom_room_code_is_only_valid_for_private_creation(self):
+        msg = encode("create", name="Host", visibility="private", code="FRIEND")
+        self.assertEqual(client_message(msg)["code"], "FRIEND")
+        for visibility, code in (("public", "FRIEND"), ("private", "A12345"), ("friends", "FRIEND")):
+            with self.assertRaises(ValueError):
+                client_message(encode("create", name="Host", visibility=visibility, code=code))
+
 
 class OnlineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -89,6 +96,38 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
         await clients[2].send(encode("input", match=1, seq=1, **input_fields(InputState(held=Button.RIGHT))))
         moved = await self.next(host, "state", lambda m: m["ack"][2] == 2)
         self.assertLess(moved["state"]["fighters"][2]["x"], initial[0]["state"]["fighters"][2]["x"])
+
+    async def test_public_directory_omits_private_and_started_rooms(self):
+        private, host, guest = await self.open(), await self.open(), await self.open()
+        await private.send(encode("create", name="PrivateHost", visibility="private", code="FRIEND"))
+        self.assertEqual((await self.next(private, "lobby"))["code"], "FRIEND")
+        await host.send(encode("create", name="PublicHost", visibility="public"))
+        lobby = await self.next(host, "lobby")
+        code = lobby["code"]
+        await guest.send(encode("list_rooms"))
+        listed = (await self.next(guest, "room_list"))["rooms"]
+        self.assertEqual([(r["code"], r["host"], r["count"]) for r in listed], [(code, "PublicHost", 1)])
+        await guest.send(encode("join", name="Guest", visibility="public", code="FRIEND"))
+        self.assertIn("not found", (await self.next(guest, "error"))["text"])
+        await guest.send(encode("join", name="Guest", visibility="public", code=code))
+        await self.next(guest, "lobby", lambda msg: len(msg["players"]) == 2)
+        await host.send(encode("ready", ready=True))
+        await guest.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda msg: all(p["ready"] for p in msg["players"]))
+        await host.send(encode("start"))
+        await self.next(guest, "state")
+        await guest.send(encode("list_rooms"))
+        self.assertEqual((await self.next(guest, "room_list"))["rooms"], [])
+
+    async def test_private_host_can_choose_code_but_cannot_take_an_existing_room(self):
+        host, guest = await self.open(), await self.open()
+        await host.send(encode("create", name="Host", visibility="private", code="SECRET"))
+        await self.next(host, "lobby")
+        await guest.send(encode("create", name="Other", visibility="private", code="SECRET"))
+        self.assertIn("already in use", (await self.next(guest, "error"))["text"])
+        await guest.send(encode("join", name="Guest", visibility="private", code="SECRET"))
+        lobby = await self.next(guest, "lobby")
+        self.assertEqual([p["name"] for p in lobby["players"]], ["Host", "Guest"])
 
     async def test_disconnect_pauses_and_resume_then_rematch(self):
         clients, tokens = await self.room(2)

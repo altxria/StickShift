@@ -22,6 +22,7 @@ IDLE_TIMEOUT = 22.0
 INPUT_TIMEOUT = 0.4
 SNAPSHOT_INTERVAL = 2
 MAX_ROOMS = 80
+MAX_ROOM_RESULTS = 40
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 IDLE = InputState()
 
@@ -62,6 +63,7 @@ class Seat:
 @dataclass
 class Room:
     code: str
+    visibility: str = "private"
     seats: list[Seat] = field(default_factory=list)
     rules: MatchRules = field(default_factory=MatchRules)
     sim: Simulation | None = None
@@ -74,10 +76,14 @@ class Room:
                 seat.peer.send(text)
 
     def announce(self) -> None:
-        self.send(encode("lobby", code=self.code, match=self.match, running=self.sim is not None,
+        self.send(encode("lobby", code=self.code, visibility=self.visibility, match=self.match, running=self.sim is not None,
                          stocks=self.rules.stocks, seconds=self.rules.duration_seconds,
                          players=[dict(name=s.name, character=s.character, ready=s.ready, connected=s.peer is not None,
                                        rematch=s.rematch) for s in self.seats]))
+
+    @property
+    def joinable(self) -> bool:
+        return self.sim is None and len(self.seats) < 4 and any(seat.peer for seat in self.seats)
 
     def status(self, recipient=None) -> None:
         snapshot = pack_snapshot(self.sim.snapshot())
@@ -112,6 +118,12 @@ class MatchServer:
         if kind == "ping":
             peer.send(encode("pong", id=message["id"]))
             return
+        if kind == "list_rooms":
+            rooms = [dict(code=r.code, host=r.seats[0].name, count=len(r.seats), stocks=r.rules.stocks,
+                          seconds=r.rules.duration_seconds)
+                     for r in self.rooms.values() if r.visibility == "public" and r.joinable]
+            peer.send(encode("room_list", rooms=rooms[-MAX_ROOM_RESULTS:][::-1]))
+            return
         if kind in ("create", "join", "resume"):
             if peer.seat:
                 raise ValueError("Leave your current room first")
@@ -127,14 +139,16 @@ class MatchServer:
                 if kind == "create":
                     if len(self.rooms) >= MAX_ROOMS:
                         raise ValueError("Server is full")
-                    while True:
+                    code = message.get("code")
+                    if code in self.rooms:
+                        raise ValueError("That room code is already in use")
+                    while not code or code in self.rooms:
                         code = "".join(secrets.choice(ALPHABET) for _ in range(6))
-                        if code not in self.rooms:
-                            break
-                    room = self.rooms[code] = Room(code)
+                    room = self.rooms[code] = Room(code, message.get("visibility", "private"))
                 else:
                     room = self.rooms.get(message["code"])
-                    if room is None or room.sim is not None or len(room.seats) >= 4:
+                    if (room is None or not room.joinable
+                            or room.visibility != message.get("visibility", room.visibility)):
                         raise ValueError("Room not found, full, or already playing")
                 seat = Seat(message["name"].strip(), "water" if len(room.seats) % 2 else "fire")
                 room.seats.append(seat)

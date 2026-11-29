@@ -127,21 +127,35 @@ class PygameTests(unittest.TestCase):
         game = Game(self.settings_path, self.controls_path, self.settings_path.with_name("match.json"))
         reported = []
 
+        def click(x, y):
+            pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(x, y)))
+
         def advance_display():
             reported.append(game.simulation.snapshot())
             if len(reported) == 1:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_F4))
             elif len(reported) == 2:
-                pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(570, 510)))
+                click(365, 246)  # Local match setup.
             elif len(reported) == 3:
+                click(490, 252)  # Four players, still in setup.
+                click(710, 252)  # Four stocks.
+                click(900, 252)  # One minute.
+            elif len(reported) == 4:
+                click(372, 315)  # Switch P1 to Water.
+                click(900, 550)  # Start the configured match.
+            elif len(reported) == 5:
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_c))
                 pygame.event.post(key_event(pygame.KEYDOWN, pygame.K_KP4))
 
-        with (patch("core.game.perf_counter_ns", side_effect=range(0, 100_000_000, 20_000_000)),
+        with (patch("core.game.perf_counter_ns", side_effect=range(0, 140_000_000, 20_000_000)),
               patch("pygame.display.flip", side_effect=advance_display)):
-            game.run(frame_limit=4)
+            game.run(frame_limit=6)
 
+        self.assertEqual(len(reported[3].fighters), 2)
         self.assertEqual(len(reported[-1].fighters), 4)
+        self.assertEqual([p.stocks for p in reported[-1].fighters], [4] * 4)
+        self.assertEqual(reported[-1].fighters[0].character_id, "water")
+        self.assertGreater(reported[-1].remaining_ticks, 3500)
         self.assertGreater(reported[-1].fighters[2].x, reported[-2].fighters[2].x)
         self.assertLess(reported[-1].fighters[3].x, reported[-2].fighters[3].x)
 

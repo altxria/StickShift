@@ -19,6 +19,7 @@ SERVER_LIMIT = 32768
 BUTTON_MASK = sum(Button)
 CODE = re.compile(r"[A-Z2-9]{6}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,64}")
+ROOM_TYPES = ("public", "private")
 
 
 def encode(kind: str, **fields) -> str:
@@ -49,11 +50,18 @@ def client_message(raw) -> dict:
     valid = False
     if kind in {"create", "join"}:
         name = message.get("name")
-        valid = (fields == ({"name"} if kind == "create" else {"name", "code"}) and isinstance(name, str)
+        valid = (isinstance(name, str)
                  and 1 <= len(name.strip()) <= 18 and all(c.isascii() and (c.isalnum() or c in " _-.") for c in name))
         if valid and kind == "join":
             code = message.get("code")
-            valid = isinstance(code, str) and CODE.fullmatch(code) is not None
+            valid = (fields in ({"name", "code"}, {"name", "code", "visibility"}) and isinstance(code, str)
+                     and CODE.fullmatch(code) is not None and ("visibility" not in fields or message["visibility"] in ROOM_TYPES))
+        elif valid:
+            visibility = message.get("visibility", "private")
+            code = message.get("code")
+            valid = (fields <= {"name", "visibility", "code"} and visibility in ROOM_TYPES
+                     and ("code" not in fields or (visibility == "private" and isinstance(code, str)
+                                                    and CODE.fullmatch(code) is not None)))
     elif kind == "resume":
         token = message.get("token")
         valid = fields == {"token"} and isinstance(token, str) and TOKEN.fullmatch(token) is not None
@@ -64,7 +72,7 @@ def client_message(raw) -> dict:
         valid = fields == {"ready"} and type(message["ready"]) is bool
     elif kind == "rules":
         valid = fields == {"stocks", "seconds"} and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
-    elif kind in {"leave", "start", "rematch"}:
+    elif kind in {"leave", "start", "rematch", "list_rooms"}:
         valid = not fields
     elif kind == "ping":
         valid = fields == {"id"} and integer(message["id"], 0, 2**31 - 1)

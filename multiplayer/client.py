@@ -104,6 +104,7 @@ class OnlineSession:
         self.transport = None
         self.pending = None
         self.lobby: dict = {}
+        self.public_rooms: list[dict] = []
         self.player = 0
         self.match = 0
         self.sequence = 0
@@ -122,7 +123,7 @@ class OnlineSession:
         url = validate_url(url)
         self.close()
         self.url = url
-        self.accept_identity = True
+        self.accept_identity = kind != "list_rooms"
         self.retry_at = 0
         if kind != "resume":
             self.token = ""
@@ -132,6 +133,14 @@ class OnlineSession:
         self.last_pong = monotonic()
         self.ping_at = 0
         self.transport = (BrowserTransport if IS_BROWSER else DesktopTransport)(url)
+
+    def list_rooms(self, url: str) -> None:
+        url = validate_url(url)
+        if not self.lobby and self.url == url and self.send("list_rooms"):
+            self.status = "Finding public rooms…"
+        else:
+            self.public_rooms.clear()
+            self.connect(url, "list_rooms")
 
     def close(self) -> None:
         if self.transport:
@@ -207,6 +216,9 @@ class OnlineSession:
         elif kind == "pong":
             self.last_pong = now
             self.rtt = max(0, round((now - self.ping_at) * 1000))
+        elif kind == "room_list":
+            self.public_rooms = message["rooms"]
+            self.status = ""
         elif kind == "lobby":
             if not self.token:
                 return

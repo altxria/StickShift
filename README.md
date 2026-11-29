@@ -1,6 +1,8 @@
 # StickShift
 
-StickShift is an elemental platform fighter for 2–4 players, on a shared keyboard or in private online rooms. The desktop and Pygbag browser builds use the same Python simulation. Temporary sprite sheets are included; the game also runs without any art files.
+StickShift is an elemental platform fighter for 2–4 players, on a shared keyboard or in public or private online rooms. The desktop and Pygbag browser builds use the same Python simulation. Temporary sprite sheets are included; the game also runs without any art files.
+
+**Play in your browser:** [altxria.github.io/StickShift/](https://altxria.github.io/StickShift/)
 
 ## Install and play
 
@@ -16,7 +18,7 @@ On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` in place o
 
 The dependency is **pygame-ce** (Pygame Community Edition), imported as `pygame`. Use a clean virtual environment rather than installing it alongside the `pygame` package, which uses the same import name.
 
-Press **F4** to create/join a private room, or change the local player count. For the browser build, desktop-to-browser matches, and deploying to GitHub Pages + Render, see the [deployment guide](docs/DEPLOYMENT.md).
+The browser opens in the game menu. On desktop, press **F4** to choose a local match, browse public rooms, or create/join a private room by code. Set stocks and timer in a lobby before starting. For desktop-to-browser matches and deploying to GitHub Pages + Render, see the [deployment guide](docs/DEPLOYMENT.md).
 
 | Action | P1 · Fire | P2 · Water |
 | --- | --- | --- |
@@ -99,6 +101,6 @@ The tests cover movement, stock rules, combat, distinct fighter ranges and speed
 
 ## Current limits and next phase
 
-Phase 6 supports 2–4 players on one arena. Some normals are intentionally shared and art is temporary. Online is private-room only; positions interpolate between server snapshots, without rollback or prediction. Grabs, charged attacks, ledge grabbing, controllers, touch controls, and audio are not implemented yet.
+The game supports 2–4 players on one arena. Some normals are intentionally shared and art is temporary. Online positions interpolate between server snapshots without rollback or prediction. Grabs, charged attacks, ledge grabbing, controllers, touch controls, and audio are not implemented yet.
 
 **Phase 7** expands the menus and presentation.

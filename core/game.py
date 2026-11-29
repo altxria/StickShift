@@ -10,7 +10,7 @@ import pygame
 
 from controls.keyboard import CONTROLS_PATH, Keyboard, load_bindings
 from core.browser import IS_BROWSER, bridge
-from characters import DEFAULT_LINEUP, ROSTER
+from characters import ROSTER
 from core.clock import FixedStepClock
 from core.config import TITLE, VIEW_SIZE
 from core.match import MATCH_PATH, MatchRules
@@ -72,27 +72,38 @@ class Game:
         renderer.advance_animations(current)
         last_frame = perf_counter_ns()
         frames = 0
-        panel = LobbyPanel(self.online)
-        mode = "local"
+        panel = LobbyPanel(self.online, self.simulation.rules, self.simulation.lineup)
+        local_running = not IS_BROWSER
+        mode = "local" if local_running else "lobby"
         online_renderer = None
         online_match = 0
         online_draw_tick = -1
 
-        def local_size(count):
-            nonlocal mode, renderer, previous, current
+        def resume_local():
+            nonlocal mode
+            self.online.leave()
             mode = "local"
             panel.blur()
             keyboard.clear()
-            if len(self.simulation.lineup) != count:
-                lineup = tuple(DEFAULT_LINEUP[i % 2] for i in range(count))
-                self.simulation = Simulation(battlefield_for(count), self.simulation.rules, lineup)
-                renderer = Renderer(self.simulation.stage, bindings, self.simulation.rules.stocks, lineup)
-                previous = current = self.simulation.snapshot()
-                renderer.advance_animations(current)
 
-        def back():
+        def start_local(rules, lineup):
+            nonlocal local_running, renderer, previous, current
+            self.simulation = Simulation(battlefield_for(len(lineup)), rules, lineup)
+            renderer = Renderer(self.simulation.stage, bindings, rules.stocks, lineup)
+            previous = current = self.simulation.snapshot()
+            renderer.advance_animations(current)
+            local_running = True
+            resume_local()
+
+        def open_menu():
+            nonlocal mode
+            mode = "lobby"
+            keyboard.clear()
+            panel.open("home")
+
+        def quit_room():
             self.online.leave()
-            local_size(len(self.simulation.lineup))
+            open_menu()
 
         if self.online.token:
             mode = "lobby"
@@ -124,26 +135,28 @@ class Game:
                     mouse_position = ((event.pos[0] - viewport.x) * VIEW_SIZE[0] / viewport.width,
                                       (event.pos[1] - viewport.y) * VIEW_SIZE[1] / viewport.height)
                     if mode == "local" and event.button == 1 and pygame.Rect(964, 27, 268, 51).collidepoint(mouse_position):
-                        mode = "lobby"
-                        keyboard.clear()
+                        open_menu()
                         continue
                 if event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
-                    if event.key == pygame.K_ESCAPE:
-                        if mode != "local":
-                            back()
-                        elif not IS_BROWSER:
-                            return
-                        continue
-                    if event.key == pygame.K_F4:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_F4):
                         if mode == "local":
-                            mode = "lobby"
-                            keyboard.clear()
+                            if event.key == pygame.K_ESCAPE and not IS_BROWSER:
+                                return
+                            open_menu()
+                        elif mode == "online":
+                            quit_room()
+                        elif self.online.lobby:
+                            panel.leave_room()
+                        elif panel.page != "home":
+                            panel.go_back()
+                        elif local_running:
+                            resume_local()
                         else:
-                            back()
+                            panel.blur()
                         continue
                     if event.key == pygame.K_F11:
                         if IS_BROWSER:
-                            continue  # Browser fullscreen is a page/iframe user gesture.
+                            continue  # The browser layout already uses the full viewport.
                         self.settings = replace(self.settings, fullscreen=not self.settings.fullscreen)
                         self._open_display()
                         self.settings.save(self.settings_path)
@@ -185,7 +198,7 @@ class Game:
             if mode == "local":
                 renderer.draw(window, previous, current, step_clock.alpha, fps, self.settings.show_hitboxes)
             elif mode == "lobby":
-                panel.draw(renderer.canvas, back, local_size)
+                panel.draw(renderer.canvas, resume_local if local_running else None, start_local)
                 present(window, renderer.canvas)
             else:
                 old, new, alpha = self.online.sample(elapsed)
