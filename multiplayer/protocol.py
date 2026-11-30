@@ -24,6 +24,7 @@ SERVER_LIMIT = 32768
 BUTTON_MASK = sum(Button)
 CODE = re.compile(r"[A-Z2-9]{6}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,64}")
+SEAT_ID = re.compile(r"[a-f0-9]{16}")
 ROOM_TYPES = ("public", "private")
 
 
@@ -84,6 +85,9 @@ def client_message(raw) -> dict:
         valid = fields == {"character"} and isinstance(choice, str) and choice in ROSTER
     elif kind == "ready":
         valid = fields == {"ready"} and type(message["ready"]) is bool
+    elif kind == "kick":
+        target = message.get("seat_id")
+        valid = fields == {"seat_id"} and isinstance(target, str) and SEAT_ID.fullmatch(target) is not None
     elif kind == "cpu_add":
         valid = not fields
     elif kind == "cpu_remove":

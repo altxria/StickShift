@@ -36,6 +36,7 @@ def main() -> None:
     shutil.copytree(work / "build" / "web", site / "game", dirs_exist_ok=True)
     shutil.copy2(ROOT_DIR / "web" / "index.html", site)
     shutil.copy2(ROOT_DIR / "web" / "bridge.js", site / "game")
+    shutil.copy2(ROOT_DIR / "favicon.ico", site)
     index = site / "game" / "index.html"
     html = index.read_text(encoding="utf-8")
     # The Pygbag loading screen only needs video and fonts; don't initialize SDL audio while booting.
@@ -46,6 +47,8 @@ def main() -> None:
   #canvas { width: 100% !important; height: 100% !important; }
 </style></head>""", 1)
     html = html.replace("<title>web-app</title>", "<title>StickShift</title>", 1)
+    html = html.replace('<link rel="icon" type="image/png" href="favicon.png" sizes="16x16">',
+                        '<link rel="icon" type="image/x-icon" href="../favicon.ico">', 1)
     index.write_text('<!doctype html>\n' + html, encoding="utf-8")
     (site / ".nojekyll").touch()
     print(f"Serve {site} over HTTP; do not open it as a file.")

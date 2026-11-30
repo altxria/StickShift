@@ -553,10 +553,13 @@ class LobbyPanel:
                 continue
             state = "Offline" if not member["connected"] else "Ready" if member["ready"] else "Not ready"
             role = "Host · You" if index == 0 and host else "Host" if index == 0 else "You" if index == self.session.player else ""
-            self.label(member["name"], 171, y + 6, size=24, style="b", width=242)
+            kickable = host and index > 0 and not lobby.get("running") and member.get("seat_id")
+            self.label(member["name"], 171, y + 6, size=24, style="b", width=200 if kickable else 242)
             self.label(f"{character.name}  ·  {role}" if role else character.name, 171, y + 27, size=18, color=ui.MUTED)
-            self.label(state, 548, y + 24, size=20, style="b", align="midright",
+            self.label(state, 467 if kickable else 548, y + 24, size=20, style="b", align="midright",
                        color=ui.GREEN if state == "Ready" else ui.ALERT if state == "Offline" else ui.MUTED)
+            if kickable:
+                self.button(475, y + 5, 76, "Kick", lambda target=member["seat_id"]: self.room_action("kick", seat_id=target), height=37)
 
         def change_stage(direction):
             rules(stage=next_choice(STAGES, lobby.get("stage", "battlefield"), direction), hazards=False)

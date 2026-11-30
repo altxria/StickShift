@@ -5,6 +5,7 @@ from core.config import SIMULATION_HZ
 NANOSECONDS_PER_SECOND = 1_000_000_000
 # Don't try to simulate several seconds at once after a suspend or a stall.
 MAX_FRAME_NS = 100_000_000
+BROWSER_RENDER_FPS = 60
 
 
 class FramePacer:
@@ -21,6 +22,22 @@ class FramePacer:
         self.rate = rate
         self.deadline += interval
         return max(0.0, self.deadline - now)
+
+
+class BrowserFrameCap:
+    """Skip browser animation frames above 60 Hz without sleeping across a paint."""
+
+    def __init__(self) -> None:
+        self.deadline: float | None = None
+
+    def ready(self, now: float) -> bool:
+        interval = 1 / BROWSER_RENDER_FPS
+        if self.deadline is None or now - self.deadline >= interval:
+            self.deadline = now  # Don't catch up on rendering after a suspended tab.
+        if now + 1e-6 < self.deadline:
+            return False
+        self.deadline += interval
+        return True
 
 
 class FixedStepClock:

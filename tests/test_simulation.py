@@ -1,7 +1,7 @@
 import unittest
 
 from controls.state import Button, InputState
-from core.clock import FixedStepClock, FramePacer
+from core.clock import BrowserFrameCap, FixedStepClock, FramePacer
 from core.match import MatchResult, MatchRules
 from core.simulation import Simulation
 from gameplay.fighter import Motion, MovementStats
@@ -14,6 +14,19 @@ DOWN = InputState(held=Button.DOWN)
 
 
 class ClockTests(unittest.TestCase):
+    def test_browser_presents_at_most_sixty_frames_on_faster_displays(self):
+        for refresh, expected in ((30, 30), (60, 60), (120, 60), (144, 60), (240, 60)):
+            with self.subTest(refresh=refresh):
+                cap = BrowserFrameCap()
+                self.assertEqual(sum(cap.ready(frame / refresh) for frame in range(refresh * 3)), expected * 3)
+
+    def test_browser_frame_cap_does_not_catch_up_after_tab_suspension(self):
+        cap = BrowserFrameCap()
+        self.assertTrue(cap.ready(0))
+        self.assertTrue(cap.ready(20))
+        self.assertFalse(cap.ready(20.005))
+        self.assertTrue(cap.ready(20 + 1 / 60))
+
     def test_render_limiter_recovers_sleep_overshoot_instead_of_accumulating_it(self):
         pacer = FramePacer()
         now = 0.0

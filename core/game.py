@@ -13,7 +13,7 @@ from controls.keyboard import CONTROLS_PATH, FRAME_STEP_KEY, Keyboard, load_bind
 from controls.gamepad import Gamepads
 from core.browser import IS_BROWSER, bridge
 from characters import ROSTER
-from core.clock import FixedStepClock, FramePacer
+from core.clock import BrowserFrameCap, FixedStepClock, FramePacer
 from core.config import TITLE, VIEW_SIZE
 from core.game_modes import BOSS_NAME
 from controls.state import InputState
@@ -93,6 +93,7 @@ class Game:
         render_clock = pygame.time.Clock()
         step_clock = FixedStepClock()
         pacer = FramePacer()
+        browser_cap = BrowserFrameCap() if IS_BROWSER else None
         assets = FighterArt()
         pads = Gamepads()
         keyboard = Keyboard(bindings)
@@ -286,6 +287,9 @@ class Game:
             self.online.request("resume", token=self.online.token)
         while running and (frame_limit is None or frames < frame_limit):
             frame_started = monotonic()
+            if browser_cap and not browser_cap.ready(frame_started):
+                await asyncio.sleep(0)
+                continue
             now = perf_counter_ns()
             elapsed = min(0.10, (now - last_frame) / 1e9)
             self.online.poll(frame_started)

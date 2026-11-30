@@ -58,6 +58,7 @@ class Seat:
     seq: int = 0
     ack: int = 0
     difficulty: str | None = None
+    seat_id: str = field(default_factory=lambda: secrets.token_hex(8))
 
     def reset_input(self) -> None:
         self.input, self.seq, self.ack, self.last_input = IDLE, 0, 0, 0.0
@@ -95,7 +96,7 @@ class Room:
                          players=[dict(name=s.name if s.difficulty is None or rules.mode == "boss" else f"CPU {i + 1}",
                                        character=self.sim.lineup[i].id if self.sim else s.character,
                                        ready=s.ready or s.difficulty is not None, connected=s.peer is not None or s.difficulty is not None,
-                                       rematch=s.rematch, cpu=s.difficulty) for i, s in enumerate(self.seats)]))
+                                        rematch=s.rematch, cpu=s.difficulty, seat_id=s.seat_id) for i, s in enumerate(self.seats)]))
 
     @property
     def joinable(self) -> bool:
@@ -205,6 +206,17 @@ class MatchServer:
             return
         if kind == "leave":
             self.remove(room, seat)
+            return
+        if kind == "kick":
+            if seat is not room.seats[0] or room.sim is not None:
+                raise ValueError("Only the host can kick players, and only in the lobby.")
+            target = next((guest for guest in room.humans if guest.seat_id == message["seat_id"]), None)
+            if target is None or target is seat:
+                raise ValueError("Select a guest in this lobby.")
+            if target.peer:
+                # Older v3 clients also clear the room on session expiration.
+                target.peer.send(encode("error", text="Room session expired", reason="kicked"))
+            self.remove(room, target)
             return
         if kind == "back_lobby" and room.sim and room.sim.result and seat is room.seats[0]:
             room.sim = None

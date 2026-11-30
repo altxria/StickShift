@@ -251,7 +251,8 @@ class OnlineSession:
             self.status = message["text"]
             if self.status == "Room session expired":
                 self.leave()
-                self.status = "Room session expired. Create or join a room."
+                self.status = ("The host removed you from the lobby." if message.get("reason") == "kicked"
+                               else "Room session expired. Create or join a room.")
         elif kind == "replaced":
             self.leave()
             self.status = "This session was opened in another tab."

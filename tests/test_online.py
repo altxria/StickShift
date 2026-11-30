@@ -16,6 +16,19 @@ from tools.check_online import check_online
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_kicked_client_clears_its_reconnect_token_and_shows_a_notice(self):
+        with patch("multiplayer.client.stored", return_value=""), patch("multiplayer.client.store") as store:
+            client = OnlineSession()
+            client.token = "old-token"
+            client.lobby = {"code": "FRIEND"}
+            client.accept_identity = True
+            client.receive(decode(encode("error", text="Room session expired", reason="kicked"), SERVER_LIMIT), 0)
+        store.assert_called_once_with("room:" + client.url, "", session=True)
+        self.assertEqual(client.token, "")
+        self.assertEqual(client.lobby, {})
+        self.assertFalse(client.accept_identity)
+        self.assertEqual(client.status, "The host removed you from the lobby.")
+
     def test_room_creation_reports_an_older_server_instead_of_a_malformed_reply(self):
         with patch("multiplayer.client.stored", return_value=""):
             client = OnlineSession()
@@ -69,7 +82,8 @@ class ProtocolTests(unittest.TestCase):
     def test_rejects_invalid_payloads(self):
         bad = ("{" * 2000, b"{}", encode("join", name="Friend", code=".."), encode("choose", character=[]),
                encode("input", match=1, seq=1, held=1000000, pressed=0, released=0),
-               '{"v":true,"type":"start"}', encode("rules", stocks=0, seconds=0), encode("create", name="<user>"))
+               '{"v":true,"type":"start"}', encode("rules", stocks=0, seconds=0), encode("create", name="<user>"),
+               encode("kick", seat_id="not-an-id"), encode("kick", slot=1))
         for raw in bad:
             with self.subTest(raw=str(raw)[:70]), self.assertRaises(ValueError):
                 client_message(raw)
@@ -108,6 +122,47 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_publish_probe_accepts_a_matching_server(self):
         await asyncio.to_thread(check_online, self.url)
+
+    async def test_host_can_kick_guests_in_public_and_private_lobbies(self):
+        for visibility in ("public", "private"):
+            with self.subTest(visibility=visibility):
+                host, guest, remaining = [await self.open() for _ in range(3)]
+                await host.send(encode("create", name="Host", visibility=visibility))
+                await self.next(host, "identity")
+                code = (await self.next(host, "lobby"))["code"]
+                for name, socket in (("Guest", guest), ("Remaining", remaining)):
+                    await socket.send(encode("join", name=name, code=code, visibility=visibility))
+                guest_identity = await self.next(guest, "identity")
+                await self.next(remaining, "identity")
+                full = await self.next(host, "lobby", lambda m: len(m["players"]) == 3)
+                host_id, guest_id = (next(p["seat_id"] for p in full["players"] if p["name"] == name)
+                                     for name in ("Host", "Guest"))
+                self.assertNotEqual(guest_id, guest_identity["token"])
+                await guest.send(encode("kick", seat_id=host_id))
+                self.assertIn("Only the host", (await self.next(guest, "error"))["text"])
+                await host.send(encode("kick", seat_id=host_id))
+                self.assertIn("guest", (await self.next(host, "error"))["text"])
+                await host.send(encode("kick", seat_id=guest_id))
+                self.assertEqual((await self.next(guest, "error"))["reason"], "kicked")
+                reduced = await self.next(host, "lobby", lambda m: len(m["players"]) == 2)
+                self.assertEqual([p["name"] for p in reduced["players"]], ["Host", "Remaining"])
+                await self.next(remaining, "identity", lambda m: m["player"] == 1)
+                await guest.send(encode("resume", token=guest_identity["token"]))
+                self.assertEqual((await self.next(guest, "error"))["text"], "Room session expired")
+                # A stale kick cannot remove whoever moved into the previous slot.
+                await host.send(encode("kick", seat_id=guest_id))
+                self.assertIn("guest", (await self.next(host, "error"))["text"])
+
+    async def test_host_cannot_kick_during_a_match(self):
+        (host, guest), _ = await self.room(2)
+        lobby = await self.next(host, "lobby", lambda m: len(m["players"]) == 2)
+        await host.send(encode("ready", ready=True))
+        await guest.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda m: all(p["ready"] for p in m["players"]))
+        await host.send(encode("start"))
+        await self.next(host, "state")
+        await host.send(encode("kick", seat_id=lobby["players"][1]["seat_id"]))
+        self.assertIn("only in the lobby", (await self.next(host, "error"))["text"])
 
     async def next(self, socket, kind, condition=lambda _: True, *, timeout=5):
         async with asyncio.timeout(timeout):
