@@ -4,6 +4,7 @@ import pygame
 from pygame import draw
 
 from core.config import SIMULATION_HZ, VIEW_SIZE
+from core.game_modes import KING_TARGET, MIRROR_ROUNDS, MIRROR_WINS, MODES, ORB_TARGET
 from gameplay.item_rules import ITEMS
 from gameplay.items import AWAKENINGS
 from rendering import ui
@@ -17,12 +18,13 @@ SLOT_COLORS = ((249, 120, 117), (110, 194, 255), (197, 228, 122), (233, 172, 255
 
 
 class MatchUI:
-    def __init__(self, stage, lineup, names, max_stocks, assets, *, online=False, online_host=False, training=False):
+    def __init__(self, stage, lineup, names, max_stocks, assets, *, online=False, online_host=False, training=False, mode="stock"):
         self.lineup = lineup
         self.names = names
         self.online = online
         self.online_host = online_host
         self.training = training
+        self.mode = mode
         self.max_stocks = max_stocks
         ids = [character.id for character in lineup]
         self.markers = tuple(SLOT_COLORS[index] if ids.count(character.id) > 1 else character.color
@@ -45,7 +47,7 @@ class MatchUI:
         surface = self.cards
         draw.rect(surface, ui.PANEL, (38, 26, 291, 49))
         ui.rule(surface, 38, 74, 291)
-        mode = "Online" if self.online else "Training" if self.training else "Local match"
+        mode = MODES[self.mode].name if self.mode != "stock" else "Online" if self.online else "Training" if self.training else "Local match"
         ui.text(surface, mode, (53, 30), size=18, color=ui.GOLD, style="b")
         ui.text(surface, stage.name, (53, 48), size=24, color=ui.WHITE, style="b")
         draw.rect(surface, ui.PANEL, PAUSE_BUTTON)
@@ -75,8 +77,8 @@ class MatchUI:
                         style="b", align="midright")
             else:
                 ui.text(surface, f"{damage}%", (right, 636), size=37, color=tint, style="b", align="midright", width=102)
-            if self.training:
-                ui.text(surface, "∞", (right, 663), size=29, color=color, align="midright")
+            if self.training or MODES[snapshot.mode].respawns:
+                ui.text(surface, "Unlimited", (right, 663), size=17, color=ui.MUTED, align="midright")
             else:
                 for stock in range(self.max_stocks):
                     center = right - 4 - (self.max_stocks - stock - 1) * 11
@@ -104,6 +106,27 @@ class MatchUI:
             time_color = ui.GOLD if seconds <= 10 else ui.WHITE
         draw.rect(surface, ui.PANEL, (574, 26, 132, 40))
         ui.text(surface, time, (640, 46), size=size, color=time_color, style="b", align="center")
+        if snapshot.scores:
+            self.paint_scores(surface, snapshot)
+
+    def paint_scores(self, surface, snapshot):
+        if snapshot.mode == "mirror":
+            hint = f"Round {snapshot.round_number}/{MIRROR_ROUNDS} · First to {MIRROR_WINS}"
+            if snapshot.countdown_ticks and snapshot.round_number > 1:
+                winner = snapshot.round_winner
+                hint = f"Round {snapshot.round_number}/{MIRROR_ROUNDS} · " + ("Last round drawn" if winner is None else f"{self.name(winner)} won the last round")
+        else:
+            hint = f"Hold alone · {KING_TARGET // SIMULATION_HZ}s to win" if snapshot.mode == "king" else f"Land {ORB_TARGET} Awakenings"
+        draw.rect(surface, ui.PANEL, (422, 70, 436, 33))
+        ui.text(surface, hint, (640, 86), size=20, color=ui.GOLD, style="b", align="center", width=420)
+        for index, score in enumerate(snapshot.scores):
+            x = self.card_x(index) + self.card_width - 13
+            ui.text(surface, self.format_score(snapshot.mode, score), (x, 682), size=18, color=ui.GOLD,
+                    style="b", align="midright")
+
+    @staticmethod
+    def format_score(mode, score):
+        return f"{score / SIMULATION_HZ:.1f}s" if mode == "king" else str(score)
 
     def paint_inventory(self, surface, pose, x, character):
         statuses = [kind for kind in pose.item_buffs if kind in ITEMS]
@@ -143,23 +166,35 @@ class MatchUI:
     def build_results(self, snapshot):
         result = snapshot.result
         overlay = ui.scrim(VIEW_SIZE, opacity=216)
-        ui.text(overlay, "Time up" if result.reason == "time" else "Match complete", (238, 153),
+        subtitle = MODES[snapshot.mode].name if snapshot.mode != "stock" else "Match complete"
+        if result.reason == "time":
+            subtitle = f"{subtitle} · Time up" if snapshot.mode != "stock" else "Time up"
+        ui.text(overlay, subtitle, (238, 153),
                 size=22, color=ui.GOLD, style="b")
         winner = result.winner
-        if winner is None:
+        if snapshot.mode == "boss":
+            title = "Boss defeated!" if winner == 0 else "Boss Bout failed"
+        elif winner is None:
             title = "Draw"
+        elif snapshot.mode == "mirror":
+            title = f"{self.name(winner)} wins the set"
         elif self.online:
             title = f"{self.name(winner)} wins"
         else:
             title = f"{self.name(winner)} · {self.lineup[winner].name} wins"
         ui.text(overlay, title, (236, 183), size=66, style="bi", width=808)
         ui.rule(overlay, 238, 253, 804)
-        headings = ((238, "Place"), (310, "Fighter"), (640, "Stocks"), (711, "KOs"),
+        score_label = {"king": "Held", "orb": "Landed", "mirror": "Wins"}.get(snapshot.mode, "Stocks")
+        headings = ((238, "Place"), (310, "Fighter"), (640, score_label), (711, "KOs"),
                     (775, "Falls"), (843, "Dealt"), (942, "Taken"))
         for x, label in headings:
             ui.text(overlay, label, (x, 270), size=20, color=ui.MUTED, style="b")
 
         def score(index):
+            if snapshot.mode == "boss":
+                return (index == winner,)
+            if snapshot.scores:
+                return (snapshot.scores[index],)
             fighter = snapshot.fighters[index]
             return (fighter.stocks, -fighter.damage) if fighter.stocks else (0, fighter.eliminated_tick or 0)
 
@@ -177,7 +212,8 @@ class MatchUI:
             draw.circle(overlay, self.markers[index], (314, y + 24), 4)
             ui.text(overlay, f"{name} · {self.lineup[index].name}", (328, y + 24), size=22, style="b",
                     align="midleft", width=285)
-            values = (fighter.stocks, fighter.knockouts, fighter.falls, f"{fighter.damage_dealt:g}%", f"{fighter.damage_received:g}%")
+            first = self.format_score(snapshot.mode, snapshot.scores[index]) if snapshot.scores else fighter.stocks
+            values = (first, fighter.knockouts, fighter.falls, f"{fighter.damage_dealt:g}%", f"{fighter.damage_received:g}%")
             for (x, _), value in zip(headings[2:], values):
                 ui.text(overlay, str(value), (x, y + 24), size=22, align="midleft")
         return overlay

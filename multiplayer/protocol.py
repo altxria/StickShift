@@ -7,6 +7,7 @@ from dataclasses import asdict
 from characters import ROSTER
 from controls.cpu import DIFFICULTIES
 from controls.state import Button, InputState
+from core.game_modes import MODES
 from core.match import MatchResult
 from core.simulation import FighterPose, Snapshot
 from gameplay.attacks import Action
@@ -17,13 +18,19 @@ from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, valid_weights
 from gameplay.items import ItemPose
 from stages.catalog import STAGES
 
-VERSION = 2  # Dedicated fighter-grab input and grapple action states.
+VERSION = 3  # Game mode selection and objective/round state.
 CLIENT_LIMIT = 1024
 SERVER_LIMIT = 32768
 BUTTON_MASK = sum(Button)
 CODE = re.compile(r"[A-Z2-9]{6}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,64}")
 ROOM_TYPES = ("public", "private")
+
+
+class ProtocolVersionError(ValueError):
+    def __init__(self, received: int):
+        self.received = received
+        super().__init__(f"Protocol mismatch (expected v{VERSION}, received v{received})")
 
 
 def encode(kind: str, **fields) -> str:
@@ -37,9 +44,11 @@ def decode(raw, limit: int) -> dict:
         message = json.loads(raw)
     except (ValueError, RecursionError) as error:
         raise ValueError("Invalid JSON message") from error
-    if (not isinstance(message, dict) or type(message.get("v")) is not int or message["v"] != VERSION
+    if (not isinstance(message, dict) or type(message.get("v")) is not int
             or not isinstance(message.get("type"), str)):
-        raise ValueError("Invalid message or protocol version")
+        raise ValueError("Invalid message envelope")
+    if message["v"] != VERSION:
+        raise ProtocolVersionError(message["v"])
     return message
 
 
@@ -63,7 +72,8 @@ def client_message(raw) -> dict:
         elif valid:
             visibility = message.get("visibility", "private")
             code = message.get("code")
-            valid = (fields <= {"name", "visibility", "code"} and visibility in ROOM_TYPES
+            valid = (fields <= {"name", "visibility", "code", "mode"} and visibility in ROOM_TYPES
+                     and valid_mode(message)
                      and ("code" not in fields or (visibility == "private" and isinstance(code, str)
                                                     and CODE.fullmatch(code) is not None)))
     elif kind == "resume":
@@ -84,8 +94,9 @@ def client_message(raw) -> dict:
                  and isinstance(character, str) and character in ROSTER
                  and isinstance(difficulty, str) and difficulty in DIFFICULTIES)
     elif kind == "rules":
-        valid = ({"stocks", "seconds"} <= fields <= {"stocks", "seconds", "stage", "hazards", "item_frequency", "item_weights", "item_set"}
+        valid = ({"stocks", "seconds"} <= fields <= {"stocks", "seconds", "stage", "hazards", "item_frequency", "item_weights", "item_set", "mode"}
                  and integer(message["stocks"], 1, 9) and integer(message["seconds"], 0, 3600)
+                 and valid_mode(message)
                  and ("stage" not in fields or isinstance(message["stage"], str) and message["stage"] in STAGES)
                  and ("hazards" not in fields or type(message["hazards"]) is bool)
                  and ("item_frequency" not in fields or isinstance(message["item_frequency"], str) and message["item_frequency"] in ITEM_INTERVALS)
@@ -102,6 +113,11 @@ def client_message(raw) -> dict:
     if not valid:
         raise ValueError("Invalid fields for this message")
     return message
+
+
+def valid_mode(message: dict) -> bool:
+    value = message.get("mode", "stock")
+    return isinstance(value, str) and value in MODES
 
 
 def input_fields(state: InputState) -> dict:
@@ -135,4 +151,6 @@ def unpack_snapshot(payload: dict) -> Snapshot:
     data["hitboxes"] = tuple((i, Box(**box)) for i, box in data["hitboxes"])
     data["effects"] = tuple(Effect(**e) for e in data["effects"])
     data["result"] = MatchResult(**data["result"]) if data["result"] else None
+    data["scores"] = tuple(data.get("scores", ()))
+    data["zone"] = Box(**data["zone"]) if data.get("zone") else None
     return Snapshot(**data)

@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import AsyncExitStack
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
@@ -10,11 +10,35 @@ from websockets.exceptions import ConnectionClosed
 from controls.state import Button, InputState
 from core.simulation import Simulation
 from multiplayer.client import ONLINE_UNAVAILABLE, OnlineSession
-from multiplayer.protocol import SERVER_LIMIT, client_message, decode, encode, input_fields, pack_snapshot, unpack_snapshot
+from multiplayer.protocol import SERVER_LIMIT, VERSION, client_message, decode, encode, input_fields, pack_snapshot, unpack_snapshot
 from multiplayer.server import MatchServer
+from tools.check_online import check_online
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_room_creation_reports_an_older_server_instead_of_a_malformed_reply(self):
+        with patch("multiplayer.client.stored", return_value=""):
+            client = OnlineSession()
+        client.accept_identity = True
+        client.pending = encode("create", name="Host", visibility="private")
+        transport = Mock(status=2)
+        transport.take.return_value = '{"v":1,"type":"error","text":"Invalid message or protocol version"}'
+        client.transport = transport
+        client.poll(0)
+        transport.send.assert_called_once_with(encode("create", name="Host", visibility="private"))
+        transport.close.assert_called_once()
+        self.assertIsNone(client.transport)
+        self.assertIn(f"Site v{VERSION}, server v1", client.status)
+        self.assertIn("deploy", client.status.lower())
+
+    def test_malformed_reply_is_not_misreported_as_a_version_mismatch(self):
+        with patch("multiplayer.client.stored", return_value=""):
+            client = OnlineSession()
+        client.transport = Mock(status=2)
+        client.transport.take.return_value = '{"v":1}'
+        client.poll(0)
+        self.assertEqual(client.status, "Server sent an invalid message.")
+
     def test_queued_special_keeps_its_aim_until_consumed(self):
         tap = InputState(held=Button.UP | Button.SPECIAL | Button.LEFT, pressed=Button.SPECIAL)
         move = InputState(held=Button.RIGHT)
@@ -57,6 +81,14 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client_message(encode("create", name="Host", visibility=visibility, code=code))
 
+    def test_mode_is_validated_for_creating_and_updating_rooms(self):
+        self.assertEqual(client_message(encode("create", name="Host", mode="orb"))["mode"], "orb")
+        for mode in ([], "training", "unknown"):
+            with self.assertRaises(ValueError):
+                client_message(encode("create", name="Host", mode=mode))
+            with self.assertRaises(ValueError):
+                client_message(encode("rules", stocks=3, seconds=0, mode=mode))
+
 
 class OnlineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -73,6 +105,9 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def open(self):
         return await self.stack.enter_async_context(connect(self.url, close_timeout=0.2))
+
+    async def test_publish_probe_accepts_a_matching_server(self):
+        await asyncio.to_thread(check_online, self.url)
 
     async def next(self, socket, kind, condition=lambda _: True, *, timeout=5):
         async with asyncio.timeout(timeout):
@@ -161,6 +196,60 @@ class OnlineTests(unittest.IsolatedAsyncioTestCase):
         await self.next(guest, "state")
         await guest.send(encode("list_rooms"))
         self.assertEqual((await self.next(guest, "room_list"))["rooms"], [])
+
+    async def test_public_mode_is_listed_host_controlled_and_runs_on_server(self):
+        host, guest = await self.open(), await self.open()
+        await host.send(encode("create", name="Host", visibility="public", mode="king"))
+        lobby = await self.next(host, "lobby")
+        self.assertEqual(lobby["mode"], "king")
+        await guest.send(encode("list_rooms"))
+        listed, = (await self.next(guest, "room_list"))["rooms"]
+        self.assertEqual((listed["mode"], listed["seconds"]), ("king", 90))
+        await guest.send(encode("join", name="Guest", visibility="public", code=lobby["code"]))
+        await self.next(host, "lobby", lambda m: len(m["players"]) == 2)
+        await guest.send(encode("rules", stocks=3, seconds=0, mode="orb"))
+        await guest.send(encode("ready", ready=True))
+        update = await self.next(host, "lobby", lambda m: m["players"][1]["ready"])
+        self.assertEqual(update["mode"], "king")
+        await host.send(encode("rules", stocks=3, seconds=0, mode="boss"))
+        self.assertIn("solo", (await self.next(host, "error"))["text"])
+        await host.send(encode("rules", stocks=3, seconds=0, mode="sudden"))
+        changed = await self.next(guest, "lobby", lambda m: m["mode"] == "sudden")
+        self.assertFalse(any(p["ready"] for p in changed["players"]))
+        for connection in (host, guest):
+            await connection.send(encode("ready", ready=True))
+        await self.next(host, "lobby", lambda m: all(p["ready"] for p in m["players"]))
+        await host.send(encode("start"))
+        first, second = await asyncio.gather(self.next(host, "state"), self.next(guest, "state"))
+        self.assertEqual(first, second)
+        state = first["state"]
+        self.assertEqual((state["mode"], state["remaining_ticks"]), ("sudden", 1800))
+        self.assertEqual([p["damage"] for p in state["fighters"]], [125, 125])
+
+    async def test_private_boss_bout_has_reserved_cpu_and_restores_normal_room(self):
+        host, guest = await self.open(), await self.open()
+        await host.send(encode("create", name="Host", mode="boss", code="BOSSER"))
+        lobby = await self.next(host, "lobby")
+        self.assertEqual((lobby["mode"], lobby["players"][1]["name"]), ("boss", "Volcanic Earth"))
+        await guest.send(encode("join", name="Guest", code=lobby["code"]))
+        await self.next(guest, "error")
+        await host.send(encode("ready", ready=True))
+        await host.send(encode("start"))
+        initial = (await self.next(host, "state"))["state"]
+        self.assertEqual((initial["mode"], initial["remaining_ticks"]), ("boss", 3600))
+        self.assertEqual(initial["fighters"][1]["character_id"], "earth")
+        room = self.app.rooms[lobby["code"]]
+        self.assertEqual(room.sim.stage.id, "volcanic")
+        room.sim.countdown_ticks = 0
+        room.sim.fighters[1].x = room.sim.stage.blast_right + 20
+        await self.next(host, "state", lambda m: m["state"]["result"] is not None)
+        await host.send(encode("back_lobby"))
+        await self.next(host, "lobby", lambda m: not m["running"])
+        await host.send(encode("rules", stocks=3, seconds=0, mode="mirror"))
+        final = await self.next(host, "lobby", lambda m: m["mode"] == "mirror")
+        self.assertEqual(len(final["players"]), 1)
+        await guest.send(encode("join", name="Guest", code=lobby["code"]))
+        await self.next(guest, "identity")
 
     async def test_online_cpu_can_play_with_one_human_and_does_not_need_a_rematch_vote(self):
         from dataclasses import replace

@@ -121,6 +121,33 @@ class CPU:
         if me.combat.hitlag or me.combat.action in (Action.HITSTUN, Action.SHIELD_BREAK, Action.LANDING_LAG):
             return direction((main.x + main.right) / 2 - me.x) if corner else direction(foe.x - me.x)
 
+        if sim.mode == "king" and sim.zone is not None:
+            zone = sim.zone
+            center = zone.center[0]
+            on_zone = me.grounded and abs(me.y - zone.y - zone.height) <= 1 and zone.x <= me.x <= zone.x + zone.width
+            if not on_zone:
+                steer = direction(center - me.x) if abs(center - me.x) > 16 else Button.NONE
+                if me.y > zone.y + zone.height + 6 and abs(center - me.x) < 124:
+                    if (me.grounded or me.air_jumps and me.vertical_speed >= -2) and not self.previous & Button.JUMP:
+                        self.jump_until = tick + 12
+                    return steer | (Button.JUMP if tick < self.jump_until else Button.NONE)
+                if me.grounded and me.y < zone.y and any(p.y == me.y for p in stage.floating):
+                    return Button.DOWN | steer
+                return steer
+            if abs(foe.x - me.x) > 85 or abs(foe.y - me.y) > 58:
+                return Button.NONE
+
+        if sim.mode == "orb" and not sim.items.inventory[self.slot].awakening:
+            orb = next((p for p in sim.items.pickups if p.kind == "shift"), None)
+            if orb:
+                delta = orb.x - me.x
+                if abs(delta) > 38:
+                    return direction(delta)
+                if me.y < orb.y - 20 and me.grounded:
+                    return Button.DOWN
+                if abs(orb.y - (me.y - 37)) < 65:
+                    return Button.NONE if self.previous & Button.ATTACK else direction(delta) | Button.ATTACK
+
         if tick < self.rethink:
             # Reuse movement and held defense, but don't fire an old attack on a later tick.
             return self.plan | (Button.JUMP if tick < self.jump_until else Button.NONE)

@@ -38,7 +38,9 @@ def main() -> None:
     shutil.copy2(ROOT_DIR / "web" / "bridge.js", site / "game")
     index = site / "game" / "index.html"
     html = index.read_text(encoding="utf-8")
-    html = html.replace("<head>", '<head><script src="./bridge.js"></script>', 1)
+    # The Pygbag loading screen only needs video and fonts; don't initialize SDL audio while booting.
+    html = html.replace("    pygame.init()", "    pygame.display.init()", 1)
+    html = html.replace("<head>", '<head><script src="./bridge.js?v=2"></script>', 1)
     html = html.replace("</head>", """<style>
   body { background: #09101d !important; overflow: hidden; }
   #canvas { width: 100% !important; height: 100% !important; }

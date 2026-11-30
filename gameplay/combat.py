@@ -37,6 +37,11 @@ class ProjectilePose:
     kind: str = ""
 
 
+@dataclass
+class AwakeningCast:
+    landed: bool = False
+
+
 @dataclass(frozen=True)
 class Contact:
     source: int
@@ -47,7 +52,7 @@ class Contact:
     position: tuple[float, float]
     melee: bool
     area: bool = False
-    awakening: bool = False
+    awakening: AwakeningCast | None = None
 
 
 def dodge_invincible(fighter: Fighter) -> bool:
@@ -480,6 +485,9 @@ class Combat:
             for hit in hits:
                 if self.items and hit.awakening:
                     self.items.awakening_hits[hit.source] += 1
+                    if not hit.awakening.landed:
+                        hit.awakening.landed = True
+                        self.items.awakening_scores[hit.source] += 1
                 damage = hit.strike.damage * damage_multiplier
                 if self.items:
                     damage *= (1.36 if self.items.has(hit.source, "berserker") else 1) * (1.28 if self.items.has(index, "berserker") else 1)

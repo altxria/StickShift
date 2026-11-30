@@ -22,6 +22,19 @@ Desktop and browser open in the main menu. Choose **Local match**, **Arcade**, *
 
 Use the mouse, arrows, or **Tab** to navigate the menus and **Enter** to select. The **Controls** screen shows your current bindings. Desktop supports `python main.py --quick-match` to bypass the menu.
 
+### Game modes
+
+Open **Game Mode** in Local Match or when creating a public or private room. The online host can also change it in the lobby before starting. Public room listings show the mode. In local setup for the new versus modes, **Play vs CPU** starts a two-fighter game without setting up slots.
+
+| Mode | How to win |
+| --- | --- |
+| Stock match | Last fighter standing. Set your own stocks, timer, and items. |
+| Sudden Shift | Start with one stock at 125% and ring out your rivals in 30 seconds. At time, lower damage wins. |
+| King of the Platform | Hold the glowing zone alone for 12 seconds total. It moves every 7 seconds. Respawns are unlimited. Most hold time wins if the 90-second timer expires. |
+| Orb Rush | Break Shift Orbs to charge your Awakening. Land two separate casts to win; hitting multiple rivals with one cast only scores once. Respawns are unlimited. Most casts landed wins at the 120-second limit. |
+| Mirror Roulette | Everyone gets the same randomly chosen fighter each round. First to three round wins wins the set; after five 45-second rounds, the player with the most wins takes it. Tied leaders draw. |
+| Boss Bout | Knock out **Volcanic Earth** within 60 seconds. Earth is a heavier Expert CPU, and the lava vents are on. Available locally and when hosting either room type, but it’s a solo fight: no guests can join a Boss Bout room. |
+
 ### Arcade, local CPUs, and Training Lab
 
 - **Arcade:** Pick any fighter and **Rookie**, **Standard**, or **Expert**. The three-fight ladder has two stocks per fight, no items, and a 2:30 timer. Win to unlock the next fight in the run; a loss or draw lets you retry. The final win clears the run.

@@ -1,11 +1,13 @@
 """Authoritative 60 Hz match state: no Pygame, clock, or devices required."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from random import Random
 
-from characters import DEFAULT_LINEUP
+from characters import DEFAULT_LINEUP, ROSTER
 from characters.base import Character
 from controls.state import InputState
 from core.config import SIMULATION_HZ
+from core.game_modes import KING_ROTATION, KING_TARGET, MIRROR_ROUNDS, MIRROR_WINS, MODES, ORB_INTERVAL, ORB_TARGET
 from core.match import MatchResult, MatchRules
 from gameplay.attacks import Action
 from gameplay.combat import Combat, Effect, ProjectilePose, dodge_invincible, shield_box
@@ -14,6 +16,7 @@ from gameplay.hitboxes import Box
 from gameplay.items import ItemPose, Items
 from stages.base import Stage
 from stages.battlefield import BATTLEFIELD
+from stages.catalog import stage_for
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,12 @@ class Snapshot:
     countdown_ticks: int = 0
     hazard_phase: str = ""
     items: tuple[ItemPose, ...] = ()
+    mode: str = "stock"
+    scores: tuple[int, ...] = ()
+    round_number: int = 1
+    zone: Box | None = None
+    zone_owner: int | None = None
+    round_winner: int | None = None
 
 
 class Simulation:
@@ -78,14 +87,35 @@ class Simulation:
                  lineup: tuple[Character, ...] = DEFAULT_LINEUP) -> None:
         if not lineup or len(lineup) != len(stage.spawns):
             raise ValueError("Provide one character for each stage spawn")
-        self.stage = stage
-        self.rules = rules
-        self.lineup = lineup
+        self.rules = rules.for_mode()
+        self.mode = "stock" if rules.training else rules.mode
+        if self.mode == "boss" and len(lineup) != 2:
+            raise ValueError("Boss Bout needs one player and the boss")
+        self.stage = stage_for(self.rules.stage_id, len(lineup)) if self.mode == "boss" else stage
+        self.original_lineup = lineup
+        self.random = Random(rules.item_seed)
         self.restart()
 
     def restart(self) -> None:
         self.tick = 0
+        self.round_number = 1
+        self.round_winner = None
+        self.scores = [0] * len(self.original_lineup)
+        self.lineup = self.original_lineup
+        self.fighters = []
+        self._start_round()
+
+    def _start_round(self) -> None:
+        old_fighters = self.fighters
+        if self.mode == "mirror":
+            previous = self.lineup[0].id if old_fighters else None
+            fighter = self.random.choice(tuple(c for c in ROSTER.values() if c.id != previous))
+            self.lineup = (fighter,) * len(self.original_lineup)
+        elif self.mode == "boss":
+            earth = ROSTER["earth"]
+            self.lineup = (self.original_lineup[0], replace(earth, stats=replace(earth.stats, weight=earth.stats.weight * 1.55)))
         self.countdown_ticks = self.rules.countdown_ticks
+        self.round_start = self.tick + self.countdown_ticks
         self.result: MatchResult | None = None
         self.remaining_ticks = self.rules.duration_seconds * SIMULATION_HZ or None
         self.combat = Combat()
@@ -94,6 +124,17 @@ class Simulation:
         self.vent_hits: set[int] = set()
         self.fighters = [Fighter(x, y, self._spawn_facing(index), self.lineup[index], stocks=self.rules.stocks)
                          for index, (x, y) in enumerate(self.stage.spawns)]
+        for before, after in zip(old_fighters, self.fighters):
+            after.reset_count = before.reset_count + 1
+            after.damage_dealt, after.damage_received = before.damage_dealt, before.damage_received
+            after.falls, after.knockouts = before.falls, before.knockouts
+        if self.mode == "sudden":
+            for fighter in self.fighters:
+                fighter.damage = 125.0
+        self.zone = self._king_zone(0) if self.mode == "king" else None
+        self.zone_owner = None
+        self.next_orb = self.round_start
+        self.orb_spawn = 0
 
     @staticmethod
     def _spawn_facing(index: int) -> int:
@@ -119,6 +160,8 @@ class Simulation:
                 continue
             fighter.invincibility_ticks = max(0, fighter.invincibility_ticks - 1)
             active.append(index)
+        if self.mode == "orb":
+            self._spawn_orb()
         self.combat.step(self.fighters, inputs, active, self.stage, self.tick,
                          self.rules.damage_multiplier, self.rules.knockback_multiplier)
         self._stage_hazard(active)
@@ -138,7 +181,8 @@ class Simulation:
                 if hitter is not None and self.tick - fighter.combat.last_hit_tick <= 180:
                     self.fighters[hitter].knockouts += 1
                 self.combat.effects.append(Effect("ko", fighter.x, fighter.y - 30, index, 2.0))
-                fighter.stocks -= 1
+                if not MODES[self.mode].respawns:
+                    fighter.stocks -= 1
                 fighter.falls += 1
                 fighter.invincibility_ticks = 0
                 fighter.damage = 0.0
@@ -149,14 +193,45 @@ class Simulation:
                         self._respawn(index)
                 else:
                     self.eliminated_at[index] = self.tick
+        if self.mode == "king":
+            self._score_zone()
+        elif self.mode == "orb":
+            self.scores[:] = self.items.awakening_scores
         self.tick += 1
         if self.remaining_ticks is not None:
             self.remaining_ticks -= 1
         self._check_result()
 
+    def _king_zone(self, rotation: int) -> Box:
+        # Start on the main platform, then call players up to the ledges before returning.
+        platforms = sorted(self.stage.floating, key=lambda p: p.x)
+        choices = (self.stage.main, *platforms)
+        platform = choices[rotation % len(choices)]
+        width = min(154, platform.width)
+        return Box(platform.x + (platform.width - width) // 2, platform.y - 7, width, 7)
+
+    def _score_zone(self) -> None:
+        elapsed = self.rules.duration_seconds * SIMULATION_HZ - self.remaining_ticks
+        zone = self.zone = self._king_zone(elapsed // KING_ROTATION)
+        occupants = [i for i, f in enumerate(self.fighters) if f.stocks and not f.respawn_ticks and f.grounded
+                     and abs(f.y - (zone.y + zone.height)) <= 1 and zone.x <= f.x <= zone.x + zone.width]
+        self.zone_owner = occupants[0] if len(occupants) == 1 else None
+        if self.zone_owner is not None:
+            self.scores[self.zone_owner] += 1
+
+    def _spawn_orb(self) -> None:
+        if any(p.kind == "shift" for p in self.items.pickups):
+            self.next_orb = self.tick + ORB_INTERVAL
+        elif self.tick >= self.next_orb:
+            main = self.stage.main
+            offset = (0, -0.22, 0.22)[self.orb_spawn % 3]
+            self.items.tick = self.tick
+            self.items.spawn("shift", main.x + main.width * (0.5 + offset), main.y - 54)
+            self.orb_spawn += 1
+
     def _hazard_phase(self) -> str:
         if self.rules.hazards and self.stage.vent and not self.countdown_ticks:
-            return self.stage.vent.phase(self.tick - self.rules.countdown_ticks)
+            return self.stage.vent.phase(self.tick - self.round_start)
         return ""
 
     def _stage_hazard(self, active: list[int]) -> None:
@@ -191,13 +266,35 @@ class Simulation:
     def _check_result(self) -> None:
         if self.rules.training:
             return
+        if MODES[self.mode].respawns:
+            target = KING_TARGET if self.mode == "king" else ORB_TARGET
+            if max(self.scores) >= target or self.remaining_ticks == 0:
+                self.result = MatchResult(self._leader(self.scores), "objective" if max(self.scores) >= target else "time")
+            return
         living = [index for index, fighter in enumerate(self.fighters) if fighter.stocks]
+        result = None
         if len(living) <= 1 and len(self.fighters) > 1:
-            self.result = MatchResult(living[0] if living else None, "stocks")
+            winner = living[0] if living else 1 if self.mode == "boss" else None
+            result = MatchResult(winner, "stocks")
         elif self.remaining_ticks == 0:
             scores = [(fighter.stocks, -fighter.damage) for fighter in self.fighters]
-            best = max(scores)
-            self.result = MatchResult(scores.index(best) if scores.count(best) == 1 else None, "time")
+            result = MatchResult(1 if self.mode == "boss" else self._leader(scores), "time")
+        if result and self.mode == "mirror":
+            if result.winner is not None:
+                self.scores[result.winner] += 1
+            if max(self.scores) >= MIRROR_WINS or self.round_number >= MIRROR_ROUNDS:
+                self.result = MatchResult(self._leader(self.scores), "set")
+            else:
+                self.round_winner = result.winner
+                self.round_number += 1
+                self._start_round()
+        elif result:
+            self.result = result
+
+    @staticmethod
+    def _leader(scores):
+        best = max(scores)
+        return scores.index(best) if scores.count(best) == 1 else None
 
     def snapshot(self) -> Snapshot:
         poses = []
@@ -231,4 +328,6 @@ class Simulation:
             ))
         projectiles = tuple(ProjectilePose(shot.owner, shot.box, shot.facing, shot.definition.payload) for shot in self.combat.projectiles)
         return Snapshot(self.tick, tuple(poses), self.remaining_ticks, self.result, projectiles,
-                        tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks, self._hazard_phase(), self.items.poses())
+                         tuple(self.combat.hitboxes), tuple(self.combat.effects), self.countdown_ticks, self._hazard_phase(), self.items.poses(),
+                         self.mode, tuple(self.scores) if self.mode in ("king", "orb", "mirror") else (),
+                         self.round_number, self.zone, self.zone_owner, self.round_winner)

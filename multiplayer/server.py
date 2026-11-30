@@ -13,6 +13,7 @@ from characters import ROSTER
 from controls.cpu import CPU
 from controls.state import InputState
 from core.config import SIMULATION_HZ
+from core.game_modes import BOSS_NAME
 from core.match import MATCH_COUNTDOWN, MatchRules
 from core.simulation import Simulation
 from multiplayer.protocol import CLIENT_LIMIT, client_message, encode, pack_snapshot, unpack_input
@@ -87,16 +88,29 @@ class Room:
                 seat.peer.send(text)
 
     def announce(self) -> None:
+        rules = self.sim.rules if self.sim else self.rules
         self.send(encode("lobby", code=self.code, visibility=self.visibility, match=self.match, running=self.sim is not None,
-                          stocks=self.rules.stocks, seconds=self.rules.duration_seconds, stage=self.rules.stage_id, hazards=self.rules.hazards,
+                          mode=rules.mode, stocks=rules.stocks, seconds=rules.duration_seconds, stage=rules.stage_id, hazards=rules.hazards,
                           item_frequency=self.rules.item_frequency, item_weights=self.rules.item_weights, item_set=self.rules.item_set,
-                         players=[dict(name=s.name if s.difficulty is None else f"CPU {i + 1}", character=s.character,
+                         players=[dict(name=s.name if s.difficulty is None or rules.mode == "boss" else f"CPU {i + 1}",
+                                       character=self.sim.lineup[i].id if self.sim else s.character,
                                        ready=s.ready or s.difficulty is not None, connected=s.peer is not None or s.difficulty is not None,
                                        rematch=s.rematch, cpu=s.difficulty) for i, s in enumerate(self.seats)]))
 
     @property
     def joinable(self) -> bool:
-        return self.sim is None and len(self.seats) < 4 and any(seat.peer for seat in self.humans)
+        return self.rules.mode != "boss" and self.sim is None and len(self.seats) < 4 and any(seat.peer for seat in self.humans)
+
+    def set_mode(self, mode: str) -> None:
+        if mode == self.rules.mode:
+            return
+        if mode == "boss" and len(self.seats) != 1:
+            raise ValueError("Boss Bout is solo. Use a room with just the host.")
+        if self.rules.mode == "boss":
+            self.seats.pop()  # Remove only the mode's reserved CPU seat.
+        if mode == "boss":
+            self.seats.append(Seat(BOSS_NAME, "earth", token="", difficulty="Expert"))
+        self.rules = replace(self.rules, mode=mode)
 
     def status(self, recipient=None) -> None:
         snapshot = pack_snapshot(self.sim.snapshot())
@@ -115,7 +129,8 @@ class Room:
             seat.rematch = False
             seat.reset_input()
         lineup = tuple(ROSTER[s.character] for s in self.seats)
-        self.sim = Simulation(stage_for(self.rules.stage_id, len(lineup)), self.rules, lineup)
+        rules = self.rules.for_mode()
+        self.sim = Simulation(stage_for(rules.stage_id, len(lineup)), rules, lineup)
         self.cpus = {i: CPU(i, seat.difficulty, seed=self.match * 17 + i)
                      for i, seat in enumerate(self.seats) if seat.difficulty is not None}
         self.announce()
@@ -134,8 +149,8 @@ class MatchServer:
             peer.send(encode("pong", id=message["id"]))
             return
         if kind == "list_rooms":
-            rooms = [dict(code=r.code, host=r.seats[0].name, count=len(r.seats), cpus=len(r.seats) - len(r.humans), stocks=r.rules.stocks,
-                          seconds=r.rules.duration_seconds)
+            rooms = [dict(code=r.code, host=r.seats[0].name, count=len(r.seats), cpus=len(r.seats) - len(r.humans),
+                          stocks=r.rules.for_mode().stocks, seconds=r.rules.for_mode().duration_seconds, mode=r.rules.mode)
                      for r in self.rooms.values() if r.visibility == "public" and r.joinable]
             peer.send(encode("room_list", rooms=rooms[-MAX_ROOM_RESULTS:][::-1]))
             return
@@ -167,6 +182,8 @@ class MatchServer:
                         raise ValueError("Room not found, full, or already playing")
                 seat = Seat(message["name"].strip(), "water" if len(room.seats) % 2 else "fire")
                 room.seats.append(seat)
+                if kind == "create":
+                    room.set_mode(message.get("mode", "stock"))
                 self.tokens[seat.token] = room, seat
             peer.seat, peer.room, seat.peer = seat, room.code, peer
             self._identity(room, peer)
@@ -208,6 +225,7 @@ class MatchServer:
             elif kind == "ready":
                 seat.ready = message["ready"]
             elif kind == "rules" and seat is room.seats[0]:
+                room.set_mode(message.get("mode", room.rules.mode))
                 stage = message.get("stage", room.rules.stage_id)
                 room.rules = replace(room.rules, stocks=message["stocks"], duration_seconds=message["seconds"],
                                       stage_id=stage, hazards=message.get("hazards", room.rules.hazards) and stage == "volcanic",
@@ -230,6 +248,8 @@ class MatchServer:
             room.announce()
 
     def edit_cpu(self, room: Room, kind: str, message: dict) -> None:
+        if room.rules.mode == "boss":
+            raise ValueError("Boss Bout uses Volcanic Earth as the only opponent")
         if kind == "cpu_add":
             if len(room.seats) >= 4:
                 raise ValueError("The room is full")
@@ -300,7 +320,11 @@ class MatchServer:
                 inputs.append(state)
                 seat.input = InputState(held=state.held)
                 seat.ack = seat.seq
+            round_number = room.sim.round_number
             room.sim.step(tuple(inputs))
+            if room.sim.round_number != round_number:
+                for i, cpu in room.cpus.items():
+                    room.cpus[i] = CPU(i, cpu.difficulty, seed=room.match * 17 + i + room.sim.round_number * 37)
             room.effects.extend(asdict(effect) for effect in room.sim.combat.effects)
             if room.sim.result or room.sim.tick % SNAPSHOT_INTERVAL == 0:
                 room.status()

@@ -23,7 +23,7 @@ Local 2–4 player matches can be selected in the same F4 panel. P3 uses Z/C to 
 ## Publish with GitHub Pages and Render
 
 1. Push this project to GitHub and select **GitHub Actions** under **Settings → Pages → Build and deployment**.
-2. Create a [Render Blueprint](https://render.com/deploy?repo=https://github.com/altxria/StickShift) using `render.yaml`, or use one of the Railway/Cloudflare options below. The Blueprint allows `https://altxria.github.io`, the site **origin** without `/StickShift/`. Keep the service on a single instance: room state is in memory, not shared or persisted. Deploy the server and browser build from the same revision when updating gameplay.
+2. Create a [Render Blueprint](https://render.com/deploy?repo=https://github.com/altxria/StickShift) using `render.yaml`, or use one of the Railway/Cloudflare options below. The Blueprint allows `https://altxria.github.io`, the site **origin** without `/StickShift/`. Keep the service on a single instance: room state is in memory, not shared or persisted. Deploy the server and browser build from the same revision; the Game Mode update uses protocol v3 and cannot connect to older room servers.
 3. Check that the service's `/healthz` returns `StickShift online`. The Pages workflow already defaults to `wss://stickshift-server.onrender.com`. If Render assigns a different hostname or you use Cloudflare, set the repository **Actions variable** `STICKSHIFT_SERVER_URL` to that service's `wss://` address. Run **Publish StickShift** (or push to `main`). The address is embedded at build time, not entered by players. If the service is unreachable, the game still supports local play.
 4. Open the Pages URL in independent browsers and follow the test above. An HTTPS page requires **WSS**. Render terminates TLS for this configuration; don't expose an unencrypted production socket. For LAN use, bind `HOST=0.0.0.0` on the server and use its LAN IP, subject to local firewall rules. `127.0.0.1` never refers to another person's computer.
 
@@ -45,9 +45,11 @@ Railway's permanent Free plan does not require a card and supports Python WebSoc
    Setting `PORT` matters: Railway normally injects its own value. If the generated domain targets `8765` but the server listens on Railway's injected port, requests return `502`. Alternatively, leave `PORT` unset and set the domain's target port to the injected value printed in the deploy logs.
 
 3. Set the healthcheck path to `/healthz`, then open **Settings → Networking → Public Networking → Generate Domain** and use target port `8765`.
-4. Check that `https://YOUR-SERVICE.up.railway.app/healthz` returns `StickShift online`. Set the GitHub Actions variable `STICKSHIFT_SERVER_URL` to `wss://YOUR-SERVICE.up.railway.app`, then run **Publish StickShift**. Players still use **https://altxria.github.io/StickShift/**.
+4. Check that `https://YOUR-SERVICE.up.railway.app/healthz` returns `StickShift online`. Set the GitHub Actions variable `STICKSHIFT_SERVER_URL` to `wss://YOUR-SERVICE.up.railway.app`. Deploy the latest intended commit to Railway **before** running or re-running **Publish StickShift** for that same commit. Players still use **https://altxria.github.io/StickShift/**.
 
 Railway Free services sleep after a few idle minutes; the first connection may need a retry. Keep one replica: room state is in memory.
+
+If `/healthz` succeeds but creating a room fails, check the protocol versions. A healthy service may still be running an older commit. The Pages workflow sends a WebSocket ping from the Pages origin and only publishes after the server replies using the same protocol version. To run the check locally, set `STICKSHIFT_SERVER_URL` in your environment, install `requirements-server.txt`, and run `python -m tools.check_online`.
 
 ## Use Cloudflare Tunnel for the room server
 

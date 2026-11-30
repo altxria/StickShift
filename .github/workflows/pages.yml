@@ -22,9 +22,13 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/configure-pages@v5
-      - run: python -m pip install -r requirements-web.txt
+      - run: python -m pip install -r requirements-web.txt -r requirements-server.txt
       - run: |
           python -m tools.build_web --pages --server "$STICKSHIFT_SERVER_URL"
+        env:
+          STICKSHIFT_SERVER_URL: ${{ vars.STICKSHIFT_SERVER_URL }}
+      - name: Verify the live room server before publishing
+        run: python -m tools.check_online --wait 90
         env:
           STICKSHIFT_SERVER_URL: ${{ vars.STICKSHIFT_SERVER_URL }}
       - uses: actions/upload-pages-artifact@v3

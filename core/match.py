@@ -1,9 +1,10 @@
 """Configuration and result data for the stock match."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from core.config import DATA_DIR
+from core.game_modes import MODES
 from core.settings import read_json_object
 from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, RARITY_WEIGHTS, valid_weights
 from stages.catalog import STAGES
@@ -28,6 +29,15 @@ class MatchRules:
     item_weights: tuple[int, ...] = RARITY_WEIGHTS
     item_seed: int | None = None
     item_set: str = "all"
+    mode: str = "stock"
+
+    def for_mode(self) -> "MatchRules":
+        """Resolve fixed presets at launch; keep the original stock settings for setup."""
+        if self.training or self.mode == "stock":
+            return self
+        preset = MODES[self.mode]
+        return replace(self, stocks=1, duration_seconds=preset.seconds, item_frequency="off", item_set="all",
+                       stage_id=preset.stage or self.stage_id, hazards=bool(preset.stage) or self.hazards)
 
     @classmethod
     def load(cls, path: Path = MATCH_PATH) -> "MatchRules":
@@ -40,6 +50,7 @@ class MatchRules:
         weights = values.get("item_weights")
         seed = values.get("item_seed")
         item_set = values.get("item_set")
+        mode = values.get("mode")
 
         def multiplier(key: str) -> float:
             value = values.get(key)
@@ -56,6 +67,7 @@ class MatchRules:
             item_weights=tuple(weights) if valid_weights(weights) else RARITY_WEIGHTS,
             item_seed=seed if type(seed) is int else None,
             item_set=item_set if isinstance(item_set, str) and item_set in ITEM_SETS else "all",
+            mode=mode if isinstance(mode, str) and mode in MODES else "stock",
         )
 
 

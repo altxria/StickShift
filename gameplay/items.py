@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 from math import hypot, sin
 from random import Random
+from typing import TYPE_CHECKING
 
 from controls.state import Button, InputState
 from gameplay.attacks import Action, Attack, Burst, ProjectileSpec, Strike
@@ -10,6 +11,9 @@ from gameplay.hitboxes import Box, sweep_time
 from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, ITEMS, RARITY_POOLS
 from gameplay.projectiles import Projectile
 from stages.base import Platform
+
+if TYPE_CHECKING:
+    from gameplay.combat import AwakeningCast
 
 
 AWAKENINGS = {
@@ -90,6 +94,7 @@ class Area:
     facing: int = 1
     hits: set[int] = field(default_factory=set)
     strike: Strike | None = None
+    cast: "AwakeningCast | None" = None
 
 
 @dataclass
@@ -114,6 +119,7 @@ class Items:
         self.random = Random(rules.item_seed)
         self.inventory = [Inventory() for _ in range(players)]
         self.awakening_hits = [0] * players
+        self.awakening_scores = [0] * players
         self.pickups: list[Pickup] = []
         self.areas: list[Area] = []
         self.events = []
@@ -144,12 +150,13 @@ class Items:
         self.pickups.append(pickup)
         return pickup
 
-    def area(self, kind, owner, x, y, delay, duration, size, facing=1, *, shared_hits=None, strike=None):
+    def area(self, kind, owner, x, y, delay, duration, size, facing=1, *, shared_hits=None, strike=None, cast=None):
         if len(self.areas) < MAX_AREAS:
             zone = Area(kind, owner, x, y, self.tick + delay, self.tick + delay + duration, size, facing)
             if shared_hits is not None:
                 zone.hits = shared_hits
             zone.strike = strike
+            zone.cast = cast
             self.areas.append(zone)
 
     def has(self, index, key):
@@ -439,13 +446,16 @@ class Items:
                           strike=strike, shared_hits=hits)
 
     def awaken(self, index, fighter, stage, fighters, active):
+        from gameplay.combat import AwakeningCast
+
         key, x, y, facing = fighter.character.id, fighter.x, fighter.y - 31, fighter.facing
         self.events.append(("awakening", x, y, index, 2.4))
         hit = set()
+        cast = AwakeningCast()
         if key in ("earth", "metal", "nature"):
             for step in range(5):
                 mark = x + (38 + step * 128) * facing
-                self.area(key, index, mark, stage.main.y - 103, 9 + step * 5, 10, 81, facing, shared_hits=hit)
+                self.area(key, index, mark, stage.main.y - 103, 9 + step * 5, 10, 81, facing, shared_hits=hit, cast=cast)
         elif key == "lightning":
             for i in active:
                 if i != index:
@@ -453,12 +463,12 @@ class Items:
                     facing = 1 if target.x >= x else -1
                     for beat, offset in enumerate((0, -97, 97)):
                         self.area(key, index, target.x + offset, target.y - 65, 17 + beat * 8, 6, 53, facing,
-                                  shared_hits=hit)
+                                  shared_hits=hit, cast=cast)
         elif key in ("water", "light"):
-            self.area(key, index, x, y, 13, 31, 98 if key == "water" else 80, facing)
+            self.area(key, index, x, y, 13, 31, 98 if key == "water" else 80, facing, cast=cast)
         else:
             self.area(key, index, x, y, 11, 42 if key in ("air", "shadow") else 30,
-                      85 if key != "ice" else 68, facing)
+                      85 if key != "ice" else 68, facing, cast=cast)
 
     def area_contacts(self, fighters, active, targets, hitboxes, projectiles):
         from gameplay.combat import Contact
@@ -516,7 +526,7 @@ class Items:
                     facing = area.facing if key in ("water", "metal", "light") else 1 if box.center[0] > x else -1
                     source = area.owner if area.owner >= 0 else index
                     contacts.append(Contact(source, index, strike, facing, shielded, box.center, False,
-                                            area=key in AWAKENINGS or area.strike is not None, awakening=key in AWAKENINGS))
+                                             area=key in AWAKENINGS or area.strike is not None, awakening=area.cast))
                     if key == "mine":
                         area.end = self.tick + 1
                         break

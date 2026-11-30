@@ -11,6 +11,7 @@ from controls.state import Button
 from core.arcade import BOUTS, ArcadeRun
 from core.browser import IS_BROWSER
 from core.config import VIEW_SIZE
+from core.game_modes import BOSS_NAME, MODES
 from core.settings import DEFAULT_SOLO_KEYBOARD
 from core.training import DRILLS, TrainingOptions
 from gameplay.item_rules import ITEM_INTERVALS, ITEM_SETS, ITEMS, RARITY_WEIGHTS
@@ -58,6 +59,8 @@ class LobbyPanel:
         self.page = "home"
         self.list_page = 0
         self.local_rules = rules
+        self.create_mode = "stock"
+        self.mode_picker = ""
         self.local_count = len(lineup)
         self.local_lineup = list(lineup) + [DEFAULT_LINEUP[i % 2] for i in range(len(lineup), 4)]
         self.settings = settings
@@ -124,6 +127,7 @@ class LobbyPanel:
     def open(self, page: str, *, clear_status: bool = True) -> None:
         self.blur()
         self.page = page
+        self.mode_picker = ""
         self.buttons.clear()
         self.selected = None
         if clear_status:
@@ -152,6 +156,8 @@ class LobbyPanel:
                 return
             fields["code"] = code
         fields["visibility"] = "public" if public_code else visibility
+        if kind == "create":
+            fields["mode"] = self.create_mode
         self.session.request(kind, **fields)
 
     def room_action(self, kind: str, **fields) -> None:
@@ -163,12 +169,17 @@ class LobbyPanel:
         self.mouse = mouse
         self.buttons.clear()
         lobby = self.session.lobby
-        home = not lobby and self.page == "home"
+        home = not lobby and self.page == "home" and not self.mode_picker
         if not home:
             if self.menu_art is None:
                 self.menu_art = paint_menu()
             surface.blit(self.menu_art, (0, 0))
-        if lobby:
+        if self.mode_picker == "room" and not lobby:
+            self.close_mode_picker()
+        if self.mode_picker:
+            self.header("Game Mode")
+            self.draw_mode_picker()
+        elif lobby:
             self.header("Public lobby" if lobby.get("visibility") == "public" else "Private lobby")
             self.draw_room(lobby)
         elif self.page == "home":
@@ -257,6 +268,48 @@ class LobbyPanel:
         self.session.leave()
         self.open("private" if self.page in ("private_create", "private_join") else "home")
 
+    def open_mode_picker(self, scope):
+        self.blur()
+        self.mode_picker = scope
+        self.selected = None
+        self.buttons.clear()
+
+    def close_mode_picker(self):
+        self.mode_picker = ""
+        self.selected = None
+        self.buttons.clear()
+
+    def draw_mode_picker(self):
+        scope = self.mode_picker
+        lobby = self.session.lobby
+        current = (lobby.get("mode", "stock") if scope == "room" else self.local_rules.mode if scope == "local" else self.create_mode)
+
+        def choose(key):
+            if scope == "local":
+                self.change_local_rules(mode=key)
+            elif scope == "room":
+                self.room_action("rules", mode=key, stocks=lobby["stocks"], seconds=lobby["seconds"])
+            else:
+                self.create_mode = key
+            self.close_mode_picker()
+
+        for index, (key, preset) in enumerate(MODES.items()):
+            y = 189 + index * 69
+            blocked = key == "boss" and scope == "room" and len(lobby["players"]) > 1 and current != "boss"
+            self.button(72, y, 310, preset.name, None if blocked else lambda mode=key: choose(mode),
+                        primary=key == current, height=57, leading=True)
+            self.label("Solo only. Open a room with just the host." if blocked else preset.description, 404, y + 28,
+                       size=24, color=ui.MUTED, align="midleft", width=790)
+            ui.rule(self.surface, 72, y + 58, 1136)
+        self.button(1084, 90, 124, "‹  Back", self.close_mode_picker)
+
+    def mode_button(self, x, y, width, mode, scope=None):
+        label = f"Game Mode: {MODES[mode].name}  ›"
+        if scope:
+            self.button(x, y, width, label, lambda: self.open_mode_picker(scope), primary=mode != "stock")
+        else:
+            self.label(f"Game Mode: {MODES[mode].name}", x + width // 2, y + 20, size=22, color=ui.MUTED, align="center")
+
     def draw_items(self) -> None:
         for i, category in enumerate(GUIDE):
             self.button(72 + i * 230, 178, 216, category,
@@ -320,29 +373,52 @@ class LobbyPanel:
         self.button(509, y + 11, 41, "›", lambda: self.cycle_fighter(index, 1))
 
     def draw_local(self, start_local) -> None:
+        mode = self.local_rules.mode
+        boss = mode == "boss"
+        mirror = mode == "mirror"
+        self.mode_button(646, 90, 390, mode, "local")
         self.section("Fighters", 72, 183, 490)
-        for count in (2, 3, 4):
-            self.button(72 + (count - 2) * 118, 218, 108, f"{count} players",
-                        lambda n=count: setattr(self, "local_count", n), primary=count == self.local_count)
-        for index in range(self.local_count):
+        if boss:
+            self.label("Solo challenge", 72, 228, size=23, color=ui.GOLD, style="b")
+        else:
+            for count in (2, 3, 4):
+                self.button(72 + (count - 2) * 118, 218, 108, f"{count} players",
+                            lambda n=count: setattr(self, "local_count", n), primary=count == self.local_count)
+        for index in range(2 if boss else self.local_count):
             y = 277 + 70 * index
             is_cpu = self.local_cpus[index]
-            self.draw_fighter_picker(index, f"P{index + 1}" if index == 0 else "", y)
-            if index:
+            if boss and index == 1:
+                self.tile(ROSTER["earth"], pygame.Rect(159, y + 5, 52, 52))
+                self.label(BOSS_NAME, 227, y + 8, size=29, style="b")
+                self.label("Expert CPU · Heavyweight", 228, y + 36, size=20, color=ui.MUTED)
+            elif mirror:
+                self.label("Random mirror fighter", 166, y + 31, size=23, align="midleft")
+                if not index:
+                    self.label("P1", 86, y + 31, size=20, color=ui.MUTED, style="b", align="midleft")
+            else:
+                self.draw_fighter_picker(index, f"P{index + 1}" if index == 0 else "", y)
+            if index and not boss:
                 self.button(78, y + 11, 75, "CPU" if is_cpu else f"P{index + 1}",
                             lambda slot=index: self.local_cpus.__setitem__(slot, not self.local_cpus[slot]), primary=is_cpu)
-        rules = self.local_rules
-        self.draw_stage(rules.stage_id, rules.hazards, self.cycle_stage, self.toggle_hazards)
-        self.button(646, 555, 122, f"Stocks: {rules.stocks}",
-                    lambda: self.change_local_rules(stocks=self.local_rules.stocks % 9 + 1))
-        self.button(778, 555, 152, f"Timer: {timer_label(rules.duration_seconds)}",
-                    lambda: self.change_local_rules(duration_seconds=next_timer(self.local_rules.duration_seconds)))
+        rules = self.local_rules.for_mode()
+        self.draw_stage(rules.stage_id, rules.hazards, self.cycle_stage if not boss else None, self.toggle_hazards if not boss else None)
+        if mode == "stock":
+            self.button(646, 555, 122, f"Stocks: {rules.stocks}",
+                         lambda: self.change_local_rules(stocks=self.local_rules.stocks % 9 + 1))
+            self.button(778, 555, 152, f"Timer: {timer_label(rules.duration_seconds)}",
+                         lambda: self.change_local_rules(duration_seconds=next_timer(self.local_rules.duration_seconds)))
+            self.item_settings(rules.item_frequency, rules.item_weights, rules.item_set, self.change_local_rules)
+        else:
+            self.label(MODES[mode].description, 646, 606, size=20, color=ui.MUTED, width=562)
         self.button(968, 555, 240, "Start match  ›",
-                    lambda: start_local(self.local_rules, tuple(self.local_lineup[:self.local_count]),
-                                        tuple(self.local_cpus[:self.local_count]), self.cpu_level), primary=True)
-        self.item_settings(rules.item_frequency, rules.item_weights, rules.item_set, self.change_local_rules)
-        self.label("Select a player slot to switch it to CPU.", 72, 571, size=19, color=ui.MUTED)
-        self.button(72, 603, 180, f"CPU: {self.cpu_level}", lambda: setattr(self, "cpu_level", next_choice(DIFFICULTIES, self.cpu_level)))
+                     lambda: start_local(self.local_rules, tuple(self.local_lineup[:2 if boss else self.local_count]),
+                                         (False, True) if boss else tuple(self.local_cpus[:self.local_count]), self.cpu_level), primary=True)
+        if not boss:
+            self.label("Select a player slot to switch it to CPU.", 72, 571, size=19, color=ui.MUTED)
+            self.button(72, 603, 180, f"CPU: {self.cpu_level}", lambda: setattr(self, "cpu_level", next_choice(DIFFICULTIES, self.cpu_level)))
+            if mode != "stock":
+                self.button(646, 555, 206, "Play vs CPU  ›", lambda: start_local(self.local_rules, tuple(self.local_lineup[:2]),
+                            (False, True), self.cpu_level))
         self.button(264, 603, 153, "Move Cards", lambda: self.open_card("local", self.local_lineup[0].id))
 
     def item_settings(self, frequency, weights, item_set, change):
@@ -392,14 +468,15 @@ class LobbyPanel:
     def online_fields(self) -> None:
         self.field("name", "Player name", 72, 218, 244, "Enter a name")
         if not self.session.url:
-            self.label(ONLINE_UNAVAILABLE, 343, 230, color=ui.MUTED, size=20, width=520)
+            self.label(ONLINE_UNAVAILABLE, 72, 261, color=ui.MUTED, size=20, width=780)
 
     def draw_public(self) -> None:
         self.online_fields()
+        self.mode_button(350, 218, 430, self.create_mode, "create")
         self.button(804, 218, 150, "Refresh", self.refresh_rooms)
         self.button(968, 218, 240, "Create public room", lambda: self.create_or_join("create", visibility="public"), primary=True)
         self.section("Room", 72, 288, 1136)
-        for x, label in ((472, "Players"), (609, "Stocks"), (746, "Timer")):
+        for x, label in ((420, "Game mode"), (700, "Players"), (850, "Timer")):
             self.label(label, x, 288, size=18, color=ui.MUTED, style="b")
         rooms = self.session.public_rooms
         self.list_page = min(self.list_page, max(0, (len(rooms) - 1) // PAGE_SIZE))
@@ -412,7 +489,7 @@ class LobbyPanel:
             ui.rule(self.surface, 72, y + 48, 1136)
             self.label(f"{room['host']}'s room", 87, y + 24, style="b", align="midleft", width=366)
             count = f"{room['count']}/4" + (f" · {room['cpus']} CPU" if room.get("cpus") else "")
-            for x, value in ((472, count), (609, str(room['stocks'])), (746, timer_label(room['seconds']))):
+            for x, value in ((420, MODES[room.get("mode", "stock")].name), (700, count), (850, timer_label(room['seconds']))):
                 self.label(value, x, y + 24, size=22, color=ui.MUTED, align="midleft")
             self.button(1034, y + 4, 158, "Join  ›", lambda code=room["code"]: self.create_or_join("join", public_code=code))
         if self.list_page:
@@ -432,6 +509,8 @@ class LobbyPanel:
         self.field("code", "Room code (optional)" if creating else "Room code", 72, 308, 244,
                    "Generate a code" if creating else "Six-character code")
         self.label("Use six letters or digits 2–9. Private rooms aren't listed publicly.", 72, 369, size=23, color=ui.MUTED)
+        if creating:
+            self.mode_button(346, 308, 436, self.create_mode, "create")
         self.button(72, 425, 244, "Create room  ›" if creating else "Join room  ›",
                     lambda: self.create_or_join("create" if creating else "join"), primary=True)
 
@@ -439,9 +518,13 @@ class LobbyPanel:
         players = lobby["players"]
         host = self.session.player == 0
         player = players[self.session.player]
+        mode = lobby.get("mode", "stock")
+        boss = mode == "boss"
+        preset = MODES[mode]
+        self.mode_button(646, 90, 390, mode, "room" if host else None)
         self.section("Players", 72, 183, 490)
         self.label(f"Room code   {lobby['code']}", 562, 183, size=20, color=ui.GOLD, style="b", align="topright")
-        for index in range(4):
+        for index in range(2 if boss else 4):
             y = 218 + 53 * index
             ui.rule(self.surface, 72, y + 46, 490)
             self.label(f"P{index + 1}", 84, y + 24, size=18, color=ui.MUTED, align="midleft")
@@ -455,7 +538,9 @@ class LobbyPanel:
             self.tile(character, pygame.Rect(118, y + 4, 38, 39))
             if member.get("cpu"):
                 self.label(member["name"], 171, y + 9, size=20, style="b")
-                if host:
+                if boss:
+                    self.label("Earth · Expert CPU", 171, y + 28, size=18, color=ui.MUTED)
+                elif host:
                     self.button(237, y + 5, 107, character.name + " ›",
                                 lambda n=index, p=member: self.room_action("cpu_config", slot=n, difficulty=p["cpu"],
                                                                           character=next_choice(ROSTER, p["character"])), height=37)
@@ -480,24 +565,31 @@ class LobbyPanel:
             fields = {"stocks": lobby["stocks"], "seconds": lobby["seconds"]}
             self.room_action("rules", **(fields | changes))
 
-        self.draw_stage(lobby.get("stage", "battlefield"), lobby.get("hazards", False), change_stage if host else None,
-                        (lambda: rules(stage=lobby.get("stage"), hazards=not lobby.get("hazards", False))) if host else None)
-        self.section("Your fighter", 72, 443, 490)
-        for index, (key, character) in enumerate(ROSTER.items()):
-            self.button(72 + index % 5 * 96, 478 + index // 5 * 47, 89, character.name,
-                        lambda k=key: self.room_action("choose", character=k), primary=player["character"] == key)
+        self.draw_stage(preset.stage or lobby.get("stage", "battlefield"), boss or lobby.get("hazards", False),
+                        change_stage if host and not boss else None,
+                        (lambda: rules(stage=lobby.get("stage"), hazards=not lobby.get("hazards", False))) if host and not boss else None)
+        if mode == "mirror":
+            self.label("Each round rolls the same fighter for everyone.", 72, 478, size=23, color=ui.MUTED)
+        else:
+            self.section("Your fighter", 72, 443, 490)
+            for index, (key, character) in enumerate(ROSTER.items()):
+                self.button(72 + index % 5 * 96, 478 + index // 5 * 47, 89, character.name,
+                             lambda k=key: self.room_action("choose", character=k), primary=player["character"] == key)
         self.button(422, 591, 140, "Unready" if player["ready"] else "Ready",
                     lambda: self.room_action("ready", ready=not player["ready"]), primary=not player["ready"])
-        self.button(646, 555, 122, f"Stocks: {lobby['stocks']}", (lambda: rules(stocks=lobby["stocks"] % 9 + 1)) if host else None)
-        self.button(778, 555, 152, f"Timer: {timer_label(lobby['seconds'])}", (lambda: rules(seconds=next_timer(lobby["seconds"]))) if host else None)
+        if mode == "stock":
+            self.button(646, 555, 122, f"Stocks: {lobby['stocks']}", (lambda: rules(stocks=lobby["stocks"] % 9 + 1)) if host else None)
+            self.button(778, 555, 152, f"Timer: {timer_label(lobby['seconds'])}", (lambda: rules(seconds=next_timer(lobby["seconds"]))) if host else None)
+            self.item_settings(lobby.get("item_frequency", "off"), lobby.get("item_weights", RARITY_WEIGHTS),
+                               lobby.get("item_set", "all"), rules if host else None)
+        else:
+            self.label(preset.description, 646, 606, size=20, color=ui.MUTED, width=562)
         startable = host and len(players) >= 2 and all(p["ready"] and p["connected"] for p in players)
         if host:
             self.button(968, 555, 240, "Start match  ›", (lambda: self.room_action("start")) if startable else None, primary=True)
         self.label("Everyone is ready." if startable else "Add a fighter and ready up." if host and len(players) < 2
                    else "All human players must be ready." if host
                    else "The host starts when everyone is ready.", 72, 600, size=19, color=ui.MUTED, width=335)
-        self.item_settings(lobby.get("item_frequency", "off"), lobby.get("item_weights", RARITY_WEIGHTS),
-                           lobby.get("item_set", "all"), rules if host else None)
         self.button(1062, 90, 146, "Leave room", self.leave_room)
 
     def leave_room(self) -> None:

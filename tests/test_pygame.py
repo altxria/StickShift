@@ -187,6 +187,54 @@ class PygameTests(unittest.TestCase):
         click((490, 611))
         self.assertEqual(sent, [("ready", {"ready": True})])
 
+    def test_game_mode_picker_sends_the_choice_when_creating_either_room_type(self):
+        pygame.font.init()
+        self.addCleanup(ui.clear_text_cache)
+        screen = pygame.display.set_mode((1280, 720))
+        requests = []
+        session = SimpleNamespace(name="Host", lobby={}, status="", url="ws://test", public_rooms=[],
+                                  list_rooms=lambda: None, request=lambda kind, **fields: requests.append((kind, fields)))
+        panel = LobbyPanel(session, MatchRules())
+
+        def click(point):
+            panel.draw(screen, None, None, None)
+            panel.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), point)
+
+        panel.open("public")
+        click((555, 238))
+        click((205, 355))  # King of the Platform
+        click((1075, 238))
+        panel.open("private_create")
+        panel.code = "FRIEND"
+        click((550, 328))
+        click((205, 423))  # Orb Rush
+        click((170, 445))
+        self.assertEqual(requests, [
+            ("create", {"name": "Host", "mode": "king", "visibility": "public"}),
+            ("create", {"name": "Host", "mode": "orb", "visibility": "private", "code": "FRIEND"}),
+        ])
+
+    def test_local_mode_picker_starts_mirror_against_cpu_and_repaints_next_round(self):
+        Settings(render_fps=0).save(self.settings_path)
+        game = Game(self.settings_path, self.controls_path, start_in_menu=True)
+        snapshots = []
+
+        def flip():
+            snapshots.append(game.simulation.snapshot())
+            point = {1: (200, 305), 2: (797, 112), 3: (204, 496), 4: (745, 575)}.get(len(snapshots))
+            if point:
+                pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point))
+            if len(snapshots) == 6:
+                game.simulation.fighters[1].x = game.simulation.stage.blast_right + 20
+
+        with (patch("core.game.MATCH_COUNTDOWN", 1), patch("pygame.display.flip", side_effect=flip),
+              patch("core.game.perf_counter_ns", side_effect=range(0, 200_000_000, 20_000_000))):
+            game.run(frame_limit=8)
+        before, after = snapshots[5:7]
+        self.assertEqual((after.mode, after.round_number, after.scores), ("mirror", 2, (1, 0)))
+        self.assertEqual(after.fighters[0].character_id, after.fighters[1].character_id)
+        self.assertNotEqual(before.fighters[0].character_id, after.fighters[0].character_id)
+
     def test_audio_missing_assets_never_opens_the_mixer(self):
         with patch("pygame.mixer.init") as init:
             Audio(self.settings_path.parent / "missing-assets").start(Settings())

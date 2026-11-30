@@ -113,7 +113,7 @@ class FighterArt:
 
 class Renderer:
     def __init__(self, stage: Stage, max_stocks: int = 3, lineup: tuple[Character, ...] = DEFAULT_LINEUP,
-                 names: tuple[str, ...] = (), *, online=False, online_host=False, training=False, assets=None) -> None:
+                 names: tuple[str, ...] = (), *, online=False, online_host=False, training=False, mode="stock", assets=None) -> None:
         self.stage = stage
         self.lineup = lineup
         self.canvas = pygame.Surface(VIEW_SIZE).convert()
@@ -141,9 +141,17 @@ class Renderer:
         self.go_ticks = 0
         self.last_visual_snapshot = None
         self.respawning_text = self.fonts[19].render("RESPAWNING", True, ui.WHITE, ui.INK)
-        assets = assets or FighterArt()
-        self.hud = MatchUI(stage, lineup, names, max_stocks, assets, online=online, online_host=online_host, training=training)
-        self.animations = [assets.animator(character) for character in lineup]
+        self.assets = assets or FighterArt()
+        self.hud_options = dict(online=online, online_host=online_host, training=training, mode=mode)
+        self.names, self.max_stocks = names, max_stocks
+        self._paint_lineup(lineup)
+        rng = Random(15)
+        self.motes = [(rng.randrange(100, 1180), rng.randrange(185, 495), rng.randrange(14, 34)) for _ in range(22)]
+
+    def _paint_lineup(self, lineup):
+        self.lineup = lineup
+        self.hud = MatchUI(self.stage, lineup, self.names, self.max_stocks, self.assets, **self.hud_options)
+        self.animations = [self.assets.animator(character) for character in lineup]
         self.trail_sprites = [None] * len(lineup)
         self.costumes = {}
         self.tags = []
@@ -154,8 +162,13 @@ class Renderer:
             draw.rect(tag, color, (0, 18, 36, 3))
             tag.blit(text, text.get_rect(center=(18, 10)))
             self.tags.append(tag)
-        rng = Random(15)
-        self.motes = [(rng.randrange(100, 1180), rng.randrange(185, 495), rng.randrange(14, 34)) for _ in range(22)]
+
+    def set_lineup(self, lineup):
+        if self.lineup != lineup:
+            self._paint_lineup(lineup)
+            self.reset_animations()
+            return True
+        return False
 
     def advance_animations(self, snapshot: Snapshot) -> None:
         last = self.last_visual_snapshot
@@ -327,6 +340,13 @@ class Renderer:
             for x, y, speed in self.motes:
                 draw.circle(self.world, tint, (x, 164 + int((y - 164 + drift * time * speed / 4) % 332)), 1)
         paint_vent(self.world, self.stage, current.hazard_phase, current.tick)
+        if current.zone:
+            zone = box_rect(current.zone)
+            color = ui.GOLD if current.zone_owner is None else self.hud.markers[current.zone_owner]
+            draw.rect(self.world, ui.INK, zone.inflate(4, 4))
+            draw.rect(self.world, color, zone)
+            x, y = zone.midtop
+            draw.polygon(self.world, color, ((x - 8, y - 18), (x + 8, y - 18), (x, y - 8)))
         for item in current.items:
             clone = self.animations[item.owner].sample.sprite.draw if item.kind == "clone" and 0 <= item.owner < len(self.animations) else None
             draw_item(self.world, item, self.lineup, current.tick, clone)
@@ -379,7 +399,7 @@ class Renderer:
             ui.text(self.canvas, label, rect.center, size=91, style="bi", color=ui.GOLD if not count else ui.WHITE, align="center")
         if network_status:
             label = ui.lettering(network_status, 20, ui.WHITE, width=800)
-            rect = label.get_rect(midtop=(640, 82))
+            rect = label.get_rect(midtop=(640, 112 if current.scores else 82))
             draw.rect(self.canvas, ui.PANEL, rect.inflate(20, 10))
             self.canvas.blit(label, rect)
 
@@ -406,7 +426,8 @@ class Renderer:
             return
         names = "  /  ".join(AWAKENINGS[self.lineup[i].id] for i in sorted(casts))
         text = ui.lettering(names, 24, ui.GOLD, "b", 710)
-        bounds = text.get_rect(midtop=(640, 110 if network_status else 82)).inflate(32, 8)
+        top = (110 if network_status else 82) + (30 if snapshot.scores else 0)
+        bounds = text.get_rect(midtop=(640, top)).inflate(32, 8)
         draw.rect(self.canvas, ui.PANEL, bounds)
         ui.rule(self.canvas, bounds.x, bounds.bottom - 2, bounds.width, ui.GOLD)
         self.canvas.blit(text, text.get_rect(center=bounds.center))

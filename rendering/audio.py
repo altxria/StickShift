@@ -4,6 +4,7 @@ import logging
 
 import pygame
 
+from core.browser import IS_BROWSER, bridge
 from core.config import ASSET_DIR
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,10 @@ class Audio:
                 pygame.mixer.init()
         except pygame.error as error:
             logger.info("Audio unavailable: %s", error)
+            # Browser music does not need SDL's mixer.
+            if IS_BROWSER and self.playlist:
+                self.started = True
+                self.apply_volume(settings)
             return
         self.started = True
         for name, path in self.files.items():
@@ -43,8 +48,11 @@ class Audio:
         if not self.started or track == self.track:
             return
         self.track = track
-        pygame.mixer.music.stop()
         path = self.playlist.get(track)
+        if IS_BROWSER:
+            bridge().music(str(path) if path else "")
+            return
+        pygame.mixer.music.stop()
         if path:
             try:
                 pygame.mixer.music.load(str(path))
@@ -54,7 +62,11 @@ class Audio:
 
     def apply_volume(self, settings) -> None:
         if self.started:
-            pygame.mixer.music.set_volume(settings.master_volume * settings.music_volume / 10000)
+            volume = settings.master_volume * settings.music_volume / 10000
+            if IS_BROWSER:
+                bridge().musicVolume(volume)
+            else:
+                pygame.mixer.music.set_volume(volume)
             for sound in self.sounds.values():
                 sound.set_volume(settings.master_volume * settings.effects_volume / 10000)
 

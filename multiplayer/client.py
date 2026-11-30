@@ -10,7 +10,7 @@ from core.browser import IS_BROWSER, bridge, store, stored
 from controls.state import InputState
 from core.config import DATA_DIR, SIMULATION_HZ
 from core.settings import read_json_object
-from multiplayer.protocol import SERVER_LIMIT, decode, encode, input_fields, unpack_snapshot
+from multiplayer.protocol import SERVER_LIMIT, VERSION, ProtocolVersionError, decode, encode, input_fields, unpack_snapshot
 
 ONLINE_UNAVAILABLE = "Online play is unavailable in this build. You can still play locally."
 
@@ -205,6 +205,13 @@ class OnlineSession:
                     break
                 try:
                     self.receive(decode(raw, SERVER_LIMIT), now)
+                except ProtocolVersionError as error:
+                    self.close()
+                    self.retry_at = 0
+                    self.status = (f"Site v{VERSION}, server v{error.received}. Deploy matching builds, then reload."
+                                   if error.received < VERSION else
+                                   f"Site v{VERSION}, server v{error.received}. Reload the site to update.")
+                    return
                 except (KeyError, TypeError, ValueError, IndexError):
                     self.status = "Server sent an invalid message."
                     self.close()

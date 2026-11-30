@@ -1,4 +1,5 @@
 {
+  "mode": "stock",
   "stocks": 3,
   "duration_seconds": 0,
   "damage_multiplier": 1.0,

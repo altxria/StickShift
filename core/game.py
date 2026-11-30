@@ -15,6 +15,7 @@ from core.browser import IS_BROWSER, bridge
 from characters import ROSTER
 from core.clock import FixedStepClock, FramePacer
 from core.config import TITLE, VIEW_SIZE
+from core.game_modes import BOSS_NAME
 from controls.state import InputState
 from core.match import MATCH_COUNTDOWN, MATCH_PATH, MatchRules
 from core.settings import DEFAULT_SOLO_KEYBOARD, SETTINGS_PATH, Settings
@@ -38,7 +39,8 @@ class Game:
         self.settings = Settings.load(settings_path)
         self.audio = None
         self.start_in_menu = start_in_menu or IS_BROWSER
-        rules = MatchRules.load(match_path)
+        self.setup_rules = MatchRules.load(match_path)
+        rules = self.setup_rules.for_mode()
         self.simulation = Simulation(stage_for(rules.stage_id, 2), rules=rules)
 
     def _open_display(self) -> None:
@@ -94,7 +96,9 @@ class Game:
         assets = FighterArt()
         pads = Gamepads()
         keyboard = Keyboard(bindings)
-        renderer = Renderer(self.simulation.stage, self.simulation.rules.stocks, self.simulation.lineup, assets=assets)
+        initial_mode = self.simulation.mode
+        renderer = Renderer(self.simulation.stage, self.simulation.rules.stocks, self.simulation.lineup,
+                            ("P1", BOSS_NAME) if initial_mode == "boss" else (), mode=initial_mode, assets=assets)
         previous = current = self.simulation.snapshot()
         renderer.advance_animations(current)
         last_frame = perf_counter_ns()
@@ -105,7 +109,7 @@ class Game:
             nonlocal running
             running = False
 
-        panel = LobbyPanel(self.online, self.simulation.rules, self.simulation.lineup,
+        panel = LobbyPanel(self.online, self.setup_rules, self.simulation.original_lineup,
                            settings=self.settings, save_settings=self.apply_settings, quit_game=quit_game,
                            bindings=bindings, solo_binding=solo_binding, assets=assets)
         panel.open("home")
@@ -115,7 +119,7 @@ class Game:
         online_match = 0
         online_draw_tick = -1
         dummy_damage = 0
-        cpus = {}
+        cpus = {1: CPU(1, "Expert", seed=18)} if initial_mode == "boss" else {}
         training_cpu = None
         arcade = None
         using_solo = False
@@ -139,9 +143,10 @@ class Game:
             panel.blur()
             select_keyboard(only_player_one_on_keyboard(), reset=True)
 
-        def restart_local():
+        def restart_local(*, fresh=False):
             nonlocal previous, current, training_cpu
-            self.simulation.restart()
+            if not fresh:
+                self.simulation.restart()
             if self.simulation.rules.training:
                 self.simulation.fighters[1].damage = dummy_damage
                 training_cpu = None
@@ -151,21 +156,27 @@ class Game:
             for index, cpu in cpus.items():
                 cpus[index] = CPU(index, cpu.difficulty, seed=17 + index)
             previous = current = self.simulation.snapshot()
-            renderer.reset_animations()
+            if not renderer.set_lineup(self.simulation.lineup):
+                renderer.reset_animations()
             renderer.advance_animations(current)
             resume_local()
 
         def start_local(rules, lineup, cpu_slots=(), difficulty="Standard"):
             nonlocal local_running, renderer, cpus
+            rules = rules.for_mode()
             stage = stage_for(rules.stage_id, len(lineup))
             if rules.training:
                 stage = replace(stage, spawns=((546.0, float(stage.main.y)), (686.0, float(stage.main.y))))
             self.simulation = Simulation(stage, rules, lineup)
-            cpus = {i: CPU(i, difficulty, seed=17 + i) for i, enabled in enumerate(cpu_slots) if enabled}
-            names = tuple(f"CPU {i + 1}" if i in cpus else f"P{i + 1}" for i in range(len(lineup)))
-            renderer = Renderer(stage, rules.stocks, lineup, names, training=rules.training, assets=assets)
+            if rules.mode == "boss":
+                cpus, names = {1: CPU(1, "Expert", seed=18)}, ("P1", BOSS_NAME)
+            else:
+                cpus = {i: CPU(i, difficulty, seed=17 + i) for i, enabled in enumerate(cpu_slots) if enabled}
+                names = tuple(f"CPU {i + 1}" if i in cpus else f"P{i + 1}" for i in range(len(lineup)))
+            renderer = Renderer(self.simulation.stage, rules.stocks, self.simulation.lineup, names, training=rules.training,
+                                mode=self.simulation.mode, assets=assets)
             local_running = True
-            restart_local()
+            restart_local(fresh=True)
 
         def start_match(rules, lineup, cpu_slots, difficulty):
             nonlocal arcade
@@ -225,6 +236,10 @@ class Game:
             if self.simulation.rules.training:
                 panel.training.update_drill(self.simulation)
             current = self.simulation.snapshot()
+            if current.round_number != previous.round_number:
+                renderer.set_lineup(self.simulation.lineup)
+                for i, cpu in cpus.items():
+                    cpus[i] = CPU(i, cpu.difficulty, seed=17 + i + current.round_number * 37)
             renderer.advance_animations(current)
             if current.tick != previous.tick:
                 renderer.effects.record(current.tick, current.effects)
@@ -283,7 +298,8 @@ class Game:
                     if stage_id not in STAGES:
                         stage_id = "battlefield"
                     online_renderer = Renderer(stage_for(stage_id, len(lineup)), lobby["stocks"], lineup, names,
-                                               online=True, online_host=self.online.player == 0, assets=assets)
+                                                online=True, online_host=self.online.player == 0, assets=assets,
+                                                mode=lobby.get("mode", "stock"))
                     online_match = self.online.match
                     online_draw_tick = -1
                     panel.blur()
@@ -303,11 +319,11 @@ class Game:
                 select_keyboard(only_player_one_on_keyboard())
             if local_setup:
                 panel.local_count = max(panel.local_count, max((i + 1 for i, pad in enumerate(pads.slots) if pad is not None), default=2))
+            if IS_BROWSER and not self.audio.attempted and bridge().audioActivated():
+                self.audio.start(self.settings)
             for event in events:
                 if event.type == pygame.QUIT:
                     return
-                if IS_BROWSER and event.type in (pygame.MOUSEBUTTONDOWN, pygame.KEYDOWN):
-                    self.audio.start(self.settings)
                 mouse_position = (-1, -1)
                 if event.type == pygame.MOUSEBUTTONDOWN:
                     viewport = fit_view(pygame.display.get_surface().get_size())
@@ -345,6 +361,8 @@ class Game:
                                 quit_room()
                         elif mode == "lobby" and panel.focus and event.key == pygame.K_ESCAPE:
                             panel.blur()
+                        elif mode == "lobby" and panel.mode_picker:
+                            panel.close_mode_picker()
                         elif self.online.lobby:
                             panel.leave_room()
                         elif panel.page != "home":
@@ -414,6 +432,8 @@ class Game:
                 renderer.present(window)
             else:
                 old, new, alpha = self.online.sample(elapsed)
+                if new.mode == "mirror":
+                    online_renderer.set_lineup(tuple(ROSTER[p.character_id] for p in new.fighters))
                 for tick, effects in self.online.effects:
                     online_renderer.effects.record(tick, effects)
                     self.audio.play(effects)
