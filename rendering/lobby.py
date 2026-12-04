@@ -695,12 +695,20 @@ class LobbyPanel:
     def draw_settings(self) -> None:
         config = self.settings
         self.section("Presentation", 72, 183, 335)
-        for index, (field, label) in enumerate((("dynamic_camera", "Camera tracking"), ("particles", "Particles"),
-                                                ("screen_shake", "Screen shake"), ("show_fps", "FPS counter"),
-                                                ("show_hitboxes", "Collision overlay"))):
+        options = (("dynamic_camera", "Camera tracking"), ("particles", "Particles"), ("screen_shake", "Screen shake"))
+        debug_options = (("show_fps", "FPS counter"), ("show_hitboxes", "Collision overlay"))
+        if not IS_BROWSER:
+            options += debug_options
+        for index, (field, label) in enumerate(options):
             value = getattr(config, field)
             self.button(72, 218 + index * 54, 335, f"{label}  ·  {'On' if value else 'Off'}",
                          lambda key=field: self.change_settings(**{key: not getattr(self.settings, key)}), primary=value, leading=True)
+        if IS_BROWSER:
+            self.section("Debug · This session", 72, 390, 335)
+            for index, (field, label) in enumerate(debug_options):
+                value = getattr(config, field)
+                self.button(72, 424 + index * 54, 335, f"{label}  ·  {'On' if value else 'Off'}",
+                            lambda key=field: self.change_settings(**{key: not getattr(self.settings, key)}), primary=value, leading=True)
         self.section("Display", 457, 183, 335)
         if IS_BROWSER:
             self.label("The game fits your browser window.", 457, 228, size=21, color=ui.MUTED)
@@ -722,7 +730,8 @@ class LobbyPanel:
             self.button(1046, y, 45, "+", (lambda key=field: self.adjust_volume(key, 5)) if value < 100 else None)
             pygame.draw.rect(self.surface, ui.RULE, (1104, y + 18, 104, 4))
             pygame.draw.rect(self.surface, ui.GOLD, (1104, y + 18, round(104 * value / 100), 4))
-        self.label("Changes save automatically. Collision overlay uses a fixed camera.", 72, 560, color=ui.MUTED, size=21)
+        self.label("Debug overlays turn off when you reload." if IS_BROWSER else
+                   "Changes save automatically. Collision overlay uses a fixed camera.", 72, 560, color=ui.MUTED, size=21)
 
     def adjust_volume(self, key, delta) -> None:
         self.change_settings(**{key: min(100, max(0, getattr(self.settings, key) + delta))})

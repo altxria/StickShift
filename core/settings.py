@@ -55,6 +55,9 @@ class Settings:
                     values.update(saved)
             except ValueError:
                 pass
+            # Browser debug overlays are session-only; ignore flags saved by older builds.
+            values.pop("show_fps", None)
+            values.pop("show_hitboxes", None)
         defaults = cls()
         resolution = values.get("resolution")
         if (
@@ -96,13 +99,15 @@ class Settings:
         )
 
     def save(self, path: Path = SETTINGS_PATH) -> None:
+        values = asdict(self)
         if IS_BROWSER:
-            store("settings", json.dumps(asdict(self)))
+            del values["show_fps"], values["show_hitboxes"]
+            store("settings", json.dumps(values))
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+            temporary.write_text(json.dumps(values, indent=2) + "\n", encoding="utf-8")
             temporary.replace(path)
         except OSError as error:
             logger.warning("Could not save %s: %s", path, error)

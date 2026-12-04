@@ -107,7 +107,9 @@ Press Shield just before a hit to **parry** instead. A parry protects your shiel
 
 Ice slows movement briefly; frost does not stack or refresh while its immunity window is active. Lightning's blink stops at solid stage geometry. Earth still takes damage through armor; strong launches break through it.
 
-Each fighter starts with three stocks by default. After the countdown, hits add damage percentage and launch fighters farther at higher percentages. Cross a blast boundary and you lose a stock. The last survivor wins. **Esc** pauses a local match, **F4** opens the menu, and **Enter** rematches from results. **F2** shows collision and frame data, **F3** shows FPS, and **F11** toggles desktop fullscreen. Online play has no manual pause; the host can return everyone to the lobby from results.
+Each fighter starts with three stocks by default. After the countdown, hits add damage percentage and launch fighters farther at higher percentages. Cross a blast boundary and you lose a stock. The last survivor wins. **Esc** pauses a local match, **F4** opens the menu, and **Enter** rematches from results. **F11** toggles desktop fullscreen. Online play has no manual pause; the host can return everyone to the lobby from results.
+
+The web build starts with debug overlays off on every load. **F2** toggles collision and frame data, and **F3** toggles the FPS counter. You can also toggle them in **Settings**. Desktop still remembers your choices.
 
 ### Items and the Shift Orb
 
